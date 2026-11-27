@@ -227,9 +227,9 @@ SELECT true, false;
 ```
 
 ```
- bool | bool
-------+------
- t    | f
+ ?column? | ?column?
+----------+----------
+ t        | f
 ```
 
 `psql` displays booleans as `t` and `f`. They are not the strings `'t'` and
@@ -595,6 +595,17 @@ result computed entirely from a function call.
   type resolution. It's why `SELECT 'a' || 'b'` works but `pg_typeof('a')` says
   `unknown`. Occasionally it produces surprising function-overload resolution,
   fixed with an explicit cast.
+
+
+### 📖 Terms used above that you haven't learned yet
+
+The answers above mention a few ideas from later in the program. You only
+need to *recognise* them today (RULES.md → R18): what each is, and where it
+lives. Run the **▶ See it now** commands — seeing beats reading.
+
+| Term | What it means | ▶ See it now | Taught on |
+|---|---|---|---|
+| `COALESCE` | Returns its first non-`NULL` argument — "this value, or else that one". | — | Day 17 |
 
 ---
 

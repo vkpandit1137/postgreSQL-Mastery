@@ -613,6 +613,39 @@ ORDER  BY month;
   aggregate into a rollup table or materialized view; consider whether an
   approximate answer suffices. Days 78, 90, 98.
 
+
+### 🏢 Reported in real interviews
+
+- **Robinhood** (reported) — *"List the top 3 cities with the highest number of
+  completed orders."* Recast on `shopdb`:
+  ```sql
+  SELECT shipping_city, count(*) AS completed
+  FROM   orders
+  WHERE  status = 'delivered'
+  GROUP  BY shipping_city
+  ORDER  BY completed DESC, shipping_city
+  LIMIT  3;                          -- Austin 6, Berlin 5, London 5
+  ```
+  The follow-up interviewers use: *"What if two cities tie for third?"* —
+  `LIMIT 3` silently drops one. Say so, add a tie-breaker, and mention that
+  `RANK()` (Day 47) is the way to keep all tied rows.
+
+
+### 📖 Terms used above that you haven't learned yet
+
+The answers above mention a few ideas from later in the program. You only
+need to *recognise* them today (RULES.md → R18): what each is, and where it
+lives. Run the **▶ See it now** commands — seeing beats reading.
+
+| Term | What it means | ▶ See it now | Taught on |
+|---|---|---|---|
+| index (B-tree) | A lookup structure — like the index at the back of a book — that lets PostgreSQL find rows without reading the whole table. B-tree is the default kind: a sorted tree of values. | `\d products` — the `Indexes:` section lists `products_pkey … btree (product_id)`, an index PostgreSQL built automatically for the primary key. | Day 74 |
+| planner / query plan | The part of PostgreSQL that decides *how* to run a query (which table to read first, whether to use an index, how to sort). Its decision is the **plan**; `Seq Scan`, `Sort`, `HashAggregate`, `Nested Loop` are steps in a plan. | 👀 Peek: `EXPLAIN SELECT * FROM products ORDER BY price LIMIT 5;` → a small tree `Limit → Sort → Seq Scan on products`. Read it bottom-up: read the whole table, sort it, keep 5. | Day 75 |
+| EXPLAIN | A command that shows the plan PostgreSQL would use for a query, without running it. | 👀 Peek: put `EXPLAIN` in front of any `SELECT` you know and look at the output. | Day 75 |
+| join | Combining rows from two tables that are related by a key — e.g. each order with its customer's name. | —  (Day 26 explains the keys that joins follow; you can already see them at the bottom of `\d orders`.) | Day 27 |
+| `HAVING` | Filters groups after `GROUP BY`, the way `WHERE` filters rows before it. | — | Day 21 |
+| view / materialized view | A saved query you can select from like a table; a *materialized* view also stores its result. | — | Day 89 |
+
 ---
 
 ## Practice
@@ -1039,19 +1072,13 @@ the values genuinely are identical this is harmless; when they aren't, it
 silently produces a different answer depending on plan, storage order or
 version. That is worse than an error, because it can't be detected.
 
-**The correct query,** once joins exist (Day 27):
-```sql
-SELECT c.customer_id, c.first_name, count(*) AS orders
-FROM   orders o
-JOIN   customers c ON c.customer_id = o.customer_id
-GROUP  BY c.customer_id, c.first_name
-ORDER  BY orders DESC;
-```
-And the pleasing detail: because `c.customer_id` is `customers`' **primary
-key**, PostgreSQL can prove `c.first_name` is functionally dependent on it, so
-`GROUP BY c.customer_id` alone is accepted — the one place the strict rule
+**The correct query** needs both tables at once — a **join**, Day 27 — and you
+will write it on Day 34. A preview of the pleasing detail you'll meet then: when
+you group by a table's **primary key**, PostgreSQL can prove every other column
+of that table is functionally dependent on it, so those columns are allowed in
+`SELECT` without being listed in `GROUP BY` — the one place the strict rule
 relaxes, and it relaxes precisely when the database can *prove* the value is
-unique. Listing both columns is still the more portable habit.
+unique. Listing the columns anyway is the more portable habit.
 
 ---
 

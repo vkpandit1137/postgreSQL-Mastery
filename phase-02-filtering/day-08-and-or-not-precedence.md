@@ -355,7 +355,8 @@ carries the meaning:
 ```sql
 SELECT product_name, price, stock_quantity, category_id
 FROM   products
-WHERE  price BETWEEN 40 AND 300        -- (BETWEEN is tomorrow; ignore for now)
+WHERE  price >= 40
+  AND  price <= 300
   AND  stock_quantity > 0
   AND  NOT is_discontinued
 ORDER  BY price DESC;
@@ -468,6 +469,43 @@ languages, and it surprises experienced programmers more than beginners. SQL is
   columns are correlated (city and country, say) this badly under-estimates,
   producing nested-loop plans that should have been hash joins. The fix is
   `CREATE STATISTICS` — extended statistics, Day 78.
+
+
+### 🏢 Reported in real interviews
+
+- **Microsoft** (reported) — *"Filter sales records where the product is
+  software, the year is after 2015, and the region is not Europe."* Three
+  conditions, one of them negated — a precedence check disguised as an easy
+  question. Recast on `shopdb`: current products in category 3 or 4 priced
+  over 1000:
+  ```sql
+  SELECT product_name, price, category_id
+  FROM   products
+  WHERE  (category_id = 3 OR category_id = 4)
+    AND  price > 1000
+    AND  NOT is_discontinued
+  ORDER  BY price DESC;                        -- 2 rows
+  ```
+  Remove the parentheses and it returns **3** rows: `AND` binds tighter than
+  `OR`, so the query becomes "category 3 (any price) *or* (category 4 and over
+  1000 and current)", and the €549 Budget Laptop sneaks in. Explaining that is
+  what the interviewer is actually grading.
+
+
+### 📖 Terms used above that you haven't learned yet
+
+The answers above mention a few ideas from later in the program. You only
+need to *recognise* them today (RULES.md → R18): what each is, and where it
+lives. Run the **▶ See it now** commands — seeing beats reading.
+
+| Term | What it means | ▶ See it now | Taught on |
+|---|---|---|---|
+| planner / query plan | The part of PostgreSQL that decides *how* to run a query (which table to read first, whether to use an index, how to sort). Its decision is the **plan**; `Seq Scan`, `Sort`, `HashAggregate`, `Nested Loop` are steps in a plan. | 👀 Peek: `EXPLAIN SELECT * FROM products ORDER BY price LIMIT 5;` → a small tree `Limit → Sort → Seq Scan on products`. Read it bottom-up: read the whole table, sort it, keep 5. | Day 75 |
+| statistics / selectivity | PostgreSQL keeps summary statistics about each column (how many distinct values, the most common ones) and uses them to estimate how many rows a condition will keep — its **selectivity**. `ANALYZE` refreshes them; `CREATE STATISTICS` adds statistics about *combinations* of columns. | `SELECT attname, n_distinct FROM pg_stats WHERE tablename = 'orders';` — `status` shows 6 distinct values. | Day 78 |
+| `OFFSET 0` fence | A trick that stops the planner merging a subquery into the outer query, so its conditions are evaluated in a fixed place. | — | Day 80 |
+| join | Combining rows from two tables that are related by a key — e.g. each order with its customer's name. | —  (Day 26 explains the keys that joins follow; you can already see them at the bottom of `\d orders`.) | Day 27 |
+| subquery | A query written inside another query, whose result the outer query uses. | — | Day 36 |
+| `CASE` | SQL's if/then/else: returns one of several values depending on conditions. | — | Day 17 |
 
 ---
 

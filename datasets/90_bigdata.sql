@@ -13,9 +13,13 @@
 --     \c shopdb
 --     \i 90_bigdata.sql
 --
--- Disk: ~1.5 GB.   Time: 3–10 minutes depending on your machine.
+-- Disk: ~2.1 GB.   Time: 3–10 minutes depending on your machine.
 -- Reduce the row counts below if you are tight on space; 2 million rows is
--- still enough to feel every lesson in Phase 9.
+-- still enough to feel every lesson in Phase 9 (but then your numbers won't
+-- match the day files, which were verified against the full row counts).
+--
+-- Every value is computed from the row number, with no random(), so your
+-- tables are identical to the ones the day files were verified against.
 -- ============================================================================
 
 \timing on
@@ -47,7 +51,7 @@ SELECT
                                           + (g % 86400) * interval '1 second',
     (g % 17) <> 0,                       -- ~94% active
     (ARRAY['free','free','free','free','pro','pro','enterprise'])[1 + (g % 7)],
-    round((random() * 4000)::numeric, 2)
+    round(((g::bigint * 7919) % 400000) / 100.0, 2)   -- deterministic, 0.00–3999.99
 FROM generate_series(1, 1000000) AS g;
 
 -- ----------------------------------------------------------------------------
@@ -73,7 +77,7 @@ SELECT
                                           + (g % 86400) * interval '1 second',
     (ARRAY['delivered','delivered','delivered','delivered','delivered',
            'delivered','delivered','shipped','pending','cancelled'])[1 + (g % 10)],
-    round((random() * 990 + 10)::numeric, 2),
+    round(10 + ((g::bigint * 104729) % 99000) / 100.0, 2),   -- deterministic, 10.00–999.99
     (ARRAY['USD','EUR','GBP','INR'])[1 + (g % 4)],
     CASE WHEN g % 50 = 0
          THEN repeat('long note for TOAST demonstration ', 80)
@@ -109,14 +113,16 @@ FROM generate_series(1, 10000000) AS g;
 -- No indexes beyond the primary keys, on purpose.
 -- You will add every index yourself, and measure what it bought you.
 
-ANALYZE big_users;
-ANALYZE big_orders;
-ANALYZE big_events;
+-- VACUUM (not just ANALYZE) so the visibility map and hint bits are set now,
+-- the same for everyone, instead of whenever autovacuum gets to them.
+VACUUM ANALYZE big_users;
+VACUUM ANALYZE big_orders;
+VACUUM ANALYZE big_events;
 
 \timing off
 
 SELECT relname AS table_name,
-       to_char(reltuples, 'FM999,999,999') AS estimated_rows,
+       to_char(reltuples, 'FM999,999,999') AS estimated_rows,   -- an estimate: may differ slightly
        pg_size_pretty(pg_total_relation_size(oid)) AS total_size
 FROM   pg_class
 WHERE  relname IN ('big_users','big_orders','big_events')

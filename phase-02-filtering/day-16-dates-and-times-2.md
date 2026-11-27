@@ -26,6 +26,11 @@ career.
 
 ---
 
+> 💡 Every `timestamptz` output in this file was produced after
+> `SET timezone = 'UTC';` (Day 15, Part 1). Run that at the start of today's
+> session and your outputs will match; in another zone you'll see the same
+> instants rendered with your own offset.
+
 ## Part 1 — The `interval` type
 
 An `interval` is a length of time.
@@ -285,15 +290,26 @@ SELECT to_timestamp('15-03-2024 14:30', 'DD-MM-YYYY HH24:MI');
 SELECT to_timestamp(1704067200);                       -- from epoch seconds
 ```
 
-⚠️ `to_date` is **permissive to a fault**. It will happily accept nonsense:
+⚠️ `to_date` is **permissive in ways that bite**. PostgreSQL 16 does reject
+impossible field values — `to_date('2024-13-45', 'YYYY-MM-DD')` raises
+`date/time field value out of range` — but it happily accepts input that
+doesn't really match the format:
 
 ```sql
-SELECT to_date('2024-13-45', 'YYYY-MM-DD');   -- 2025-02-14  (!)
+SELECT to_date('24-03-15', 'YYYY-MM-DD');      -- 0024-03-15  (!)
+SELECT to_date('20240315junk', 'YYYYMMDD');    -- 2024-03-15  (trailing junk ignored)
+SELECT to_date('2024/03/15', 'YYYY-MM-DD');    -- 2024-03-15  (wrong separator accepted)
 ```
 
-It rolled month 13 into the next year and day 45 into the next month, silently.
-For validating user input, cast instead — `'2024-13-45'::date` raises an error,
-which is what you want.
+A two-digit year given to `YYYY` becomes the year **24 AD** — a valid date, so
+nothing complains, and it sails into your reports. The cast is strict:
+
+```sql
+SELECT '24-03-15'::date;        -- ERROR:  date/time field value out of range: "24-03-15"
+SELECT '20240315junk'::date;    -- ERROR:  invalid input syntax for type date: "20240315junk"
+```
+
+For validating user input, cast — an error is what you want.
 
 > **Rule: use `::date` for trusted ISO strings and for validation; use
 > `to_date` only when you must parse a genuinely non-ISO format.**
@@ -459,7 +475,7 @@ Day 10 and for the same reasons. Range types (Day 70) generalise this properly.
 | 4 | `date + interval` returns `timestamp` | Cast back with `::date` |
 | 5 | `HH24:MM` in `to_char` | `MM` is month; you want `MI` |
 | 6 | `to_char(d, 'Month')` | Padded to 9 chars — use `FMMonth` |
-| 7 | `to_date('2024-13-45', ...)` | Silently rolls over; use `::date` to validate |
+| 7 | `to_date('24-03-15', 'YYYY-MM-DD')` | Silently returns year 0024; use `::date` to validate |
 | 8 | `(d2 - d1) / 365` for age | Leap years — use `age()` |
 | 9 | Timezone abbreviations like `'IST'` | Ambiguous; use IANA names |
 | 10 | Storing an offset instead of a zone name | Breaks when DST rules change |
@@ -489,6 +505,17 @@ Day 10 and for the same reasons. Range types (Day 70) generalise this properly.
   DST spring-forward; that local time did not exist. Schedule in UTC, or use a
   scheduler that understands zones, and make the job idempotent so a double run
   in autumn is harmless.
+
+
+### 📖 Terms used above that you haven't learned yet
+
+The answers above mention a few ideas from later in the program. You only
+need to *recognise* them today (RULES.md → R18): what each is, and where it
+lives. Run the **▶ See it now** commands — seeing beats reading.
+
+| Term | What it means | ▶ See it now | Taught on |
+|---|---|---|---|
+| normalization | Designing tables so each fact is stored once, avoiding contradictions when data changes. | — | Day 63 |
 
 ---
 
@@ -521,7 +548,7 @@ Day 10 and for the same reasons. Range types (Day 70) generalise this properly.
 19. `to_char(TIMESTAMPTZ '2024-03-15 14:30+00', 'HH24:MI')` and the same with
     `'HH24:MM'`. Explain.
 20. `to_date('15/03/2024', 'DD/MM/YYYY')`.
-21. `to_date('2024-13-45', 'YYYY-MM-DD')` — what do you get?
+21. `to_date('24-03-15', 'YYYY-MM-DD')` — what do you get?
 22. `'2024-13-45'::date` — what happens? Which is safer?
 23. `make_date(2024, 3, 15)` and `make_date(2024, 13, 1)`.
 24. `TIMESTAMPTZ '2024-03-15 14:30:00+00' AT TIME ZONE 'Asia/Kolkata'`.
@@ -603,8 +630,8 @@ Day 10 and for the same reasons. Range types (Day 70) generalise this properly.
     time, the New York local time, and the difference in hours between the two
     local renderings. Is that difference constant across the year? Check
     January and July.
-74. `to_date('2024-02-30', 'YYYY-MM-DD')` succeeds. Show what it returns, show
-    what `'2024-02-30'::date` does instead, and state which you would use to
+74. `to_date('20240315junk', 'YYYYMMDD')` succeeds. Show what it returns, show
+    what `'20240315junk'::date` does instead, and state which you would use to
     validate a CSV import.
 75. Design question: a SaaS product bills monthly. A customer signs up on
     31 January. Specify the billing-date rule you would implement, write the SQL
@@ -641,8 +668,8 @@ adding one month twice loses two days.
 **18.** `[March    ]` then `[March]`. `Month` pads to nine characters.
 **19.** `14:30` and `14:03`. `MM` is **month**; minutes are `MI`.
 **20.** `2024-03-15`
-**21.** `2025-02-14`. Month 13 rolled into the next year; day 45 rolled into the
-next month. Silently.
+**21.** `0024-03-15`. `YYYY` read the two digits `24` as the year 24 AD. A
+perfectly valid — and perfectly wrong — date. Silently.
 **22.** `ERROR: date/time field value out of range`. The cast is **safer** — it
 refuses invalid input instead of inventing a date.
 **23.** `2024-03-15`; the second raises `date field value out of range`.
@@ -842,10 +869,11 @@ only in specific weeks and is nearly impossible to reproduce afterwards.
 
 **74.**
 ```sql
-SELECT to_date('2024-02-30', 'YYYY-MM-DD');   -- 2024-03-01
-SELECT '2024-02-30'::date;                    -- ERROR: date/time field value out of range
+SELECT to_date('20240315junk', 'YYYYMMDD');   -- 2024-03-15
+SELECT '20240315junk'::date;                  -- ERROR:  invalid input syntax for type date: "20240315junk"
 ```
-`to_date` rolls the overflow into March. The cast refuses.
+`to_date` stops reading when the format is used up and ignores the rest. The
+cast refuses the whole value.
 
 For validating a CSV import, use the **cast**. You want bad data to fail loudly
 at the boundary, not to be silently converted into a plausible wrong date that
@@ -855,23 +883,21 @@ the edge, don't repair silently* — applies far beyond dates.
 **75.** **Rule I would implement:** bill on the anchor day-of-month, clamped to
 the last day of the target month.
 
+PostgreSQL's month arithmetic already clamps to the last day of the month
+(Part 2), so the whole rule is "add *n* months to the **original** anchor":
+
 ```sql
--- next billing date from an anchor date and a target month
-SELECT least(
-         EXTRACT(DAY FROM anchor)::int,
-         EXTRACT(DAY FROM (date_trunc('month', target) + INTERVAL '1 month - 1 day'))::int
-       ) AS billing_day;
+SELECT (DATE '2024-01-31' + make_interval(months => 1))::date AS cycle_1,
+       (DATE '2024-01-31' + make_interval(months => 2))::date AS cycle_2,
+       (DATE '2024-01-31' + make_interval(months => 3))::date AS cycle_3,
+       (DATE '2024-01-31' + INTERVAL '1 month' + INTERVAL '1 month')::date AS drifted;
 ```
 
-Concretely, computing the next billing date one month on from an anchor:
-
-```sql
-SELECT (date_trunc('month', anchor + INTERVAL '1 month')
-        + make_interval(days => least(
-              EXTRACT(DAY FROM anchor)::int,
-              EXTRACT(DAY FROM (date_trunc('month', anchor + INTERVAL '1 month')
-                                + INTERVAL '1 month - 1 day'))::int
-          ) - 1))::date AS next_billing_date;
+```
+  cycle_1   |  cycle_2   |  cycle_3   |  drifted
+------------+------------+------------+------------
+ 2024-02-29 | 2024-03-31 | 2024-04-30 | 2024-03-29
+(1 row)
 ```
 
 **Crucially, store the original anchor day (31), not the clamped one.** If you

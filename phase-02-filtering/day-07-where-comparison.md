@@ -498,6 +498,23 @@ correct form is `IS NULL`, which you'll learn properly in two days.
   always choose a seq scan, because random I/O for that many heap fetches costs
   more than reading the table. Day 77–78.
 
+
+### 📖 Terms used above that you haven't learned yet
+
+The answers above mention a few ideas from later in the program. You only
+need to *recognise* them today (RULES.md → R18): what each is, and where it
+lives. Run the **▶ See it now** commands — seeing beats reading.
+
+| Term | What it means | ▶ See it now | Taught on |
+|---|---|---|---|
+| index (B-tree) | A lookup structure — like the index at the back of a book — that lets PostgreSQL find rows without reading the whole table. B-tree is the default kind: a sorted tree of values. | `\d products` — the `Indexes:` section lists `products_pkey … btree (product_id)`, an index PostgreSQL built automatically for the primary key. | Day 74 |
+| expression index | An index on a computed value such as `lower(email)`, so queries that filter on that expression can use it. | — | Day 79 |
+| planner / query plan | The part of PostgreSQL that decides *how* to run a query (which table to read first, whether to use an index, how to sort). Its decision is the **plan**; `Seq Scan`, `Sort`, `HashAggregate`, `Nested Loop` are steps in a plan. | 👀 Peek: `EXPLAIN SELECT * FROM products ORDER BY price LIMIT 5;` → a small tree `Limit → Sort → Seq Scan on products`. Read it bottom-up: read the whole table, sort it, keep 5. | Day 75 |
+| statistics / selectivity | PostgreSQL keeps summary statistics about each column (how many distinct values, the most common ones) and uses them to estimate how many rows a condition will keep — its **selectivity**. `ANALYZE` refreshes them; `CREATE STATISTICS` adds statistics about *combinations* of columns. | `SELECT attname, n_distinct FROM pg_stats WHERE tablename = 'orders';` — `status` shows 6 distinct values. | Day 78 |
+| pattern matching (`LIKE`, regex) | Matching text against a pattern such as "starts with `Lap`". | — | Day 11 |
+| `IS NULL` / `IS DISTINCT FROM` | The correct ways to test for a missing value (`= NULL` never works). | — | Day 9 |
+| `citext` | A case-insensitive text type provided by an extension. | — | Day 66 |
+
 ---
 
 ## Practice

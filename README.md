@@ -29,9 +29,9 @@ explanation of *why*.
 
 ## Start here, in this order
 
-1. **`RULES.md`** — the learning contract. Ten rules for how the material is
-   written, ten for how you must work through it. It takes eight minutes to read
-   and it is the difference between finishing and drifting.
+1. **`RULES.md`** — the learning contract. Eighteen rules for how the material
+   is written, ten for how you must work through it. It takes about ten minutes to
+   read and it is the difference between finishing and drifting.
 2. **`STRUCTURE.md`** — the full 115-day tree, phase by phase, with the new
    concepts introduced on each day.
 3. **`phase-01-foundations/day-01-install-and-psql.md`** — begin.

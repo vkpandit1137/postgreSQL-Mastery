@@ -89,11 +89,8 @@ SELECT country FROM customers ORDER BY country;
 ```
 
 All capitals sort before all lowercase. Since every country here starts with a
-capital, you won't notice — but try:
-
-```sql
-SELECT unnest(ARRAY['banana','Apple','cherry','Date']) AS word ORDER BY word;
-```
+capital, you won't notice — but a list of the words `banana`, `Apple`,
+`cherry` and `Date` would sort like this:
 
 ```
   word
@@ -142,28 +139,27 @@ Sort by `country` first. **Within** each country, sort by `last_name`. The
 second key only breaks ties in the first.
 
 ```
- first_name | last_name  |   country
-------------+------------+-------------
- Carlos     | Silva      | Brazil
- Olivia     | Brown      | Canada
- Liu        | Yang       | China
- Peter      | Novak      | Czechia
- Ahmed      | Hassan     | Egypt
- Marie      | Dubois     | France
- Chloe      | Martin     | France
- Anna       | Muller     | Germany
- Lucas      | Meyer      | Germany
+ first_name | last_name |   country
+------------+-----------+-------------
+ Carlos     | Silva     | Brazil
+ Olivia     | Brown     | Canada
+ Liu        | Yang      | China
+ Peter      | Novak     | Czechia
+ Ahmed      | Hassan    | Egypt
+ Marie      | Dubois    | France
+ Chloe      | Martin    | France
+ Tom        | Becker    | Germany
+ Lucas      | Meyer     | Germany
+ Anna       | Muller    | Germany
+ Hannah     | Schmidt   | Germany
  ...
+(24 rows)
 ```
 
-Hmm — look at France: `Dubois` then `Martin`, correct. But Germany shows
-`Muller` before `Meyer`, which is wrong alphabetically. Is it?
-
-`SELECT 'Muller' < 'Meyer';` → under `C` collation, compare byte by byte:
-`M`=`M`, then `u` (117) vs `e` (101). So `Meyer` < `Muller`. The listing above
-is illustrative rather than exact — **run it yourself and read the real
-output.** That habit, checking rather than trusting a printed example, is worth
-more than the example.
+Look at France: `Dubois` then `Martin`. Germany: `Becker`, `Meyer`, `Muller`,
+`Schmidt`. Within each country, surnames are in order; across countries they
+start again. `Meyer` sorts before `Muller` because the comparison is character
+by character: `M` = `M`, then `e` (byte 101) comes before `u` (byte 117).
 
 ### Each key gets its own direction
 
@@ -426,30 +422,32 @@ SELECT DISTINCT country FROM customers;    -- 19 rows
 ```
    country
 -------------
- Brazil
- Canada
- China
- Czechia
- Egypt
- France
- Germany
- India
- Ireland
- Italy
- Japan
- Kenya
- Russia
- South Korea
  Spain
- Sweden
+ Italy
  UAE
- UK
+ Egypt
+ Russia
+ China
+ India
+ Sweden
+ France
  USA
+ Brazil
+ Kenya
+ UK
+ Ireland
+ Germany
+ Japan
+ Canada
+ South Korea
+ Czechia
 (19 rows)
 ```
 
-(Add `ORDER BY country` to get them sorted — `DISTINCT` does not sort, even
-though it often looks like it does.)
+Look at the order: not alphabetical, not the order the rows were inserted —
+whatever order PostgreSQL's de-duplication happened to produce (your run may
+differ). Add `ORDER BY country` to get them sorted. `DISTINCT` does not sort,
+even though on some data and some versions it looks like it does.
 
 ### `DISTINCT` applies to the whole row
 
@@ -483,13 +481,15 @@ SELECT DISTINCT loyalty_tier FROM customers;
 ```
  loyalty_tier
 --------------
+ ␀
+ silver
  bronze
  gold
  platinum
- silver
- ␀
 (5 rows)
 ```
+
+(Again unsorted — add `ORDER BY loyalty_tier` if order matters.)
 
 Five rows, not four: `NULL` counts as one distinct value. `DISTINCT` treats all
 NULLs as equal to each other — which, as you'll learn on Day 9, is *not* how `=`
@@ -524,15 +524,15 @@ ORDER BY category_id, price DESC;
 ```
 
 ```
- category_id |             product_name             |  price
--------------+--------------------------------------+---------
-           1 | Tablet 10                            |  429.00
-           3 | Laptop Pro 14                        | 1899.00
-           4 | Smartphone X                         |  999.00
-           6 | Coffee Maker                         |  129.99
-           7 | Standing Desk                        |  499.00
-           9 | Designing Data-Intensive Applications|   55.00
-          10 | USB-C Hub                            |   49.99
+ category_id |             product_name              |  price
+-------------+---------------------------------------+---------
+           1 | Tablet 10                             |  429.00
+           3 | Laptop Pro 14                         | 1899.00
+           4 | Smartphone X                          |  999.00
+           6 | Coffee Maker                          |  129.99
+           7 | Standing Desk                         |  499.00
+           9 | Designing Data-Intensive Applications |   55.00
+          10 | Mechanical Keyboard                   |   89.99
 (7 rows)
 ```
 
@@ -616,6 +616,25 @@ next twenty days the list grows, but the ones you know never move.
 - **Senior** — "Paginate a 50-million-row feed." → Keyset/seek pagination on an
   indexed, unique, monotonic key. Never `OFFSET`. Discuss cursor stability and
   what happens when rows are inserted mid-scroll.
+
+
+### 📖 Terms used above that you haven't learned yet
+
+The answers above mention a few ideas from later in the program. You only
+need to *recognise* them today (RULES.md → R18): what each is, and where it
+lives. Run the **▶ See it now** commands — seeing beats reading.
+
+| Term | What it means | ▶ See it now | Taught on |
+|---|---|---|---|
+| index (B-tree) | A lookup structure — like the index at the back of a book — that lets PostgreSQL find rows without reading the whole table. B-tree is the default kind: a sorted tree of values. | `\d products` — the `Indexes:` section lists `products_pkey … btree (product_id)`, an index PostgreSQL built automatically for the primary key. | Day 74 |
+| planner / query plan | The part of PostgreSQL that decides *how* to run a query (which table to read first, whether to use an index, how to sort). Its decision is the **plan**; `Seq Scan`, `Sort`, `HashAggregate`, `Nested Loop` are steps in a plan. | 👀 Peek: `EXPLAIN SELECT * FROM products ORDER BY price LIMIT 5;` → a small tree `Limit → Sort → Seq Scan on products`. Read it bottom-up: read the whole table, sort it, keep 5. | Day 75 |
+| keyset (seek) pagination | Paging by remembering the last key you showed (`WHERE order_id > 50 … LIMIT 5`) instead of skipping rows with `OFFSET`, which gets slower the deeper you page. | — | Day 80 |
+| join | Combining rows from two tables that are related by a key — e.g. each order with its customer's name. | —  (Day 26 explains the keys that joins follow; you can already see them at the bottom of `\d orders`.) | Day 27 |
+| aggregate | A function that turns many rows into one value — `count`, `sum`, `avg`, `min`, `max`. | `SELECT count(*) FROM orders;` → 60 — one number from 60 rows. | Day 19 |
+| `GROUP BY` | Splits rows into groups and computes an aggregate for each group. | — | Day 20 |
+| `HAVING` | Filters groups after `GROUP BY`, the way `WHERE` filters rows before it. | — | Day 21 |
+| `WHERE` | Keeps only the rows that satisfy a condition. | — | Day 7 |
+| collation | The rules for sorting and comparing text in a given language. | `\l shopdb` — the `Collate` column shows `C`: plain byte order, which is why capitals sort before lowercase. | Day 66 |
 
 ---
 

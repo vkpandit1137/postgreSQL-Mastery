@@ -409,6 +409,22 @@ Day 9 trained you to notice.
   estimates. Better: pass a single array parameter and use
   `= ANY($1)`, or `JOIN` against a temporary table / `VALUES` list.
 
+
+### 📖 Terms used above that you haven't learned yet
+
+The answers above mention a few ideas from later in the program. You only
+need to *recognise* them today (RULES.md → R18): what each is, and where it
+lives. Run the **▶ See it now** commands — seeing beats reading.
+
+| Term | What it means | ▶ See it now | Taught on |
+|---|---|---|---|
+| planner / query plan | The part of PostgreSQL that decides *how* to run a query (which table to read first, whether to use an index, how to sort). Its decision is the **plan**; `Seq Scan`, `Sort`, `HashAggregate`, `Nested Loop` are steps in a plan. | 👀 Peek: `EXPLAIN SELECT * FROM products ORDER BY price LIMIT 5;` → a small tree `Limit → Sort → Seq Scan on products`. Read it bottom-up: read the whole table, sort it, keep 5. | Day 75 |
+| join | Combining rows from two tables that are related by a key — e.g. each order with its customer's name. | —  (Day 26 explains the keys that joins follow; you can already see them at the bottom of `\d orders`.) | Day 27 |
+| subquery | A query written inside another query, whose result the outer query uses. | — | Day 36 |
+| `EXISTS` | Tests whether a subquery returns at least one row. | — | Day 38 |
+| ORM | A library that writes SQL for application code (Hibernate, Django ORM, ActiveRecord…). | — | Day 109 |
+| array | A single value that holds a list, like `{1,2,3}`. | — | Day 69 |
+
 ---
 
 ## Practice
@@ -833,15 +849,9 @@ WHERE  (product_id NOT IN (3, 7, 11) OR product_id IS NULL)
 NULL-free, while a list from another system cannot be, and no `WHERE` clause can
 fix a `NULL` you didn't filter out at the source.
 
-From Day 38 the correct form is:
-```sql
-SELECT * FROM products p
-WHERE  NOT EXISTS (
-         SELECT 1 FROM excluded_ids e WHERE e.product_id = p.product_id
-       );
-```
-`NOT EXISTS` is immune, because it asks "did the subquery produce any row?" —
-a question with only two possible answers, never `UNKNOWN`.
+From Day 38 the correct form is `NOT EXISTS`, which is immune: it asks "did a
+matching row exist?" — a question with only two possible answers, never
+`UNKNOWN`.
 
 **70.** 7, 13, 4. They sum to 24 ✓ — but only because the three branches are
 `IN`, `NOT IN` and `IS NULL`. Drop the third and you have 20 of 24 customers,

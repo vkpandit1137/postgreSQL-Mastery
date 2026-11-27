@@ -138,9 +138,11 @@ ORDER  BY category_id;
 -------------+--------------------------------------------------
            3 | {"Laptop Pro 14","Laptop Air 13","Budget Laptop 15"}
            4 | {"Smartphone X","Smartphone Mini","Old Phone 2020"}
+ ...
+(7 rows)
 ```
 
-Same idea, but the result is a real **array**, not text. `{…}` is PostgreSQL's
+(Two of the seven rows shown.) Same idea, but the result is a real **array**, not text. `{…}` is PostgreSQL's
 array literal syntax.
 
 Why prefer it to `string_agg`?
@@ -283,7 +285,7 @@ FROM   employees;
 ```
    mean   | median
 ----------+---------
- 66541.67 | 52500.0
+ 66541.67 |  52500
 ```
 
 One CEO at €185,000 moves the mean by €14,000. The median says what most people
@@ -314,7 +316,7 @@ FROM   employees;
 ```
  cont_median | disc_median
 -------------+-------------
-     52500.0 |    51000.00
+       52500 |    51000.00
 ```
 
 | Function | Behaviour |
@@ -333,6 +335,29 @@ real, existing value — a real date, a real category, an actual row's value.
 ⚠️ `percentile_cont` only works on numeric and interval types, because it has to
 interpolate. `percentile_disc` works on anything sortable, including text and
 dates.
+
+⚠️ **Trap — `percentile_cont` returns `double precision`, not `numeric`.** That
+is why the median above prints as `52500` with no decimals while `avg` printed
+`66541.67`. It also means `round(x, 2)` on it fails:
+
+```sql
+SELECT round(percentile_cont(0.5) WITHIN GROUP (ORDER BY price), 2) FROM products;
+```
+
+```
+ERROR:  function round(double precision, integer) does not exist
+```
+
+Recall Day 14: the two-argument `round` exists only for `numeric`. Wrap the whole
+aggregate call in parentheses and cast it (Day 2's `::`):
+
+```sql
+SELECT round((percentile_cont(0.5) WITHIN GROUP (ORDER BY price))::numeric, 2)
+FROM   products;                                               -- 129.99
+```
+
+The same cast is needed whenever you do arithmetic that mixes the median with a
+`numeric` value and then round the result.
 
 ### Other percentiles
 
@@ -486,6 +511,7 @@ find the category where they diverge most.
 | 9 | `mode()` on a tie | Silently returns the first in sort order |
 | 10 | `stddev` of a one-row group | `NULL`, not `0` |
 | 11 | `bool_and` over all-NULL group | `NULL`, not `true` |
+| 12 | `round(percentile_cont(...), 2)` | Error — it returns `double precision`; cast to `::numeric` first |
 
 ---
 
@@ -512,6 +538,44 @@ find the category where they diverge most.
   ordered-set aggregate: it must sort or fully materialise the group. Options:
   approximate via `tdigest`/`hdr_histogram` extensions, pre-aggregate into
   buckets, or sample. Day 80, Day 103.
+
+
+### 🏢 Reported in real interviews
+
+- **Microsoft** (reported) — *"Mean, median and mode of the number of emails per
+  user."* All three in one query. Recast — order-line quantities:
+  ```sql
+  SELECT round(avg(quantity), 2)                               AS mean,
+         percentile_cont(0.5) WITHIN GROUP (ORDER BY quantity)  AS median,
+         mode() WITHIN GROUP (ORDER BY quantity)                AS mode
+  FROM   order_items;                          -- 1.17 | 1 | 1
+  ```
+- **Yelp** (reported) — *"Businesses whose reviews are all 4 or 5 stars."* That
+  is `bool_and`:
+  ```sql
+  SELECT product_id, count(*)
+  FROM   reviews
+  GROUP  BY product_id
+  HAVING bool_and(rating >= 4)
+  ORDER  BY product_id;                        -- 10 products
+  ```
+- **Google** (reported) — *"Median search frequency"*, where the table stores
+  each value once with a **frequency** column (value 3 occurred 40 times, …)
+  rather than one row per occurrence. `percentile_cont` over the raw column
+  would weight every value equally — wrong. The answer needs the rows expanded
+  back out first, which is Day 42's `generate_series`. Recognising *why* the
+  obvious query is wrong is the first half of the answer.
+
+
+### 📖 Terms used above that you haven't learned yet
+
+The answers above mention a few ideas from later in the program. You only
+need to *recognise* them today (RULES.md → R18): what each is, and where it
+lives. Run the **▶ See it now** commands — seeing beats reading.
+
+| Term | What it means | ▶ See it now | Taught on |
+|---|---|---|---|
+| extension | An add-on module installed into a database to provide extra types or functions. | `\dx` — lists installed extensions; a fresh database has only `plpgsql`. | Day 103 |
 
 ---
 
@@ -658,7 +722,7 @@ find the category where they diverge most.
 **17.** `SELECT percentile_cont(0.5) WITHIN GROUP (ORDER BY price) FROM products;` → 129.99
 **18.** `SELECT round(avg(price),2) FROM products;` → 325.22. **Two and a half
 times the median.**
-**19.** `SELECT percentile_cont(0.5) WITHIN GROUP (ORDER BY salary) FROM employees;` → 52500.0
+**19.** `SELECT percentile_cont(0.5) WITHIN GROUP (ORDER BY salary) FROM employees;` → 52500
 **20.** `SELECT round(avg(salary),2) FROM employees;` → 66541.67
 **21.**
 ```sql
@@ -666,7 +730,7 @@ SELECT percentile_cont(0.5) WITHIN GROUP (ORDER BY salary) AS cont,
        percentile_disc(0.5) WITHIN GROUP (ORDER BY salary) AS disc
 FROM   employees;
 ```
-→ 52500.0 and 51000.00. With an even number of rows the true middle lies between
+→ 52500 and 51000.00. With an even number of rows the true middle lies between
 the 6th and 7th values; `cont` interpolates to the midpoint, `disc` returns the
 actual 6th value.
 **22.**
@@ -693,7 +757,7 @@ FROM   products;
 SELECT category_id, count(*) AS n,
        round(avg(price), 2)                               AS mean,
        percentile_cont(0.5) WITHIN GROUP (ORDER BY price) AS median,
-       round(avg(price) - percentile_cont(0.5) WITHIN GROUP (ORDER BY price), 2)
+       round(avg(price) - (percentile_cont(0.5) WITHIN GROUP (ORDER BY price))::numeric, 2)
          AS mean_minus_median
 FROM   products GROUP BY category_id ORDER BY mean_minus_median DESC;
 ```
@@ -837,7 +901,7 @@ too.
 ```sql
 SELECT round(avg(price), 2)                                AS mean,
        percentile_cont(0.5) WITHIN GROUP (ORDER BY price)  AS median,
-       round(avg(price) / percentile_cont(0.5) WITHIN GROUP (ORDER BY price), 2)
+       round(avg(price) / (percentile_cont(0.5) WITHIN GROUP (ORDER BY price))::numeric, 2)
          AS ratio
 FROM   products;
 ```
@@ -852,7 +916,7 @@ real quantity — but it answers a different question, and no reader interprets
 ```sql
 SELECT round(avg(salary), 2)                                 AS mean,
        percentile_cont(0.5) WITHIN GROUP (ORDER BY salary)   AS median
-FROM   employees;                                     -- 66541.67 vs 52500.0
+FROM   employees;                                     -- 66541.67 vs 52500
 
 SELECT first_name, last_name, job_title, salary
 FROM   employees ORDER BY salary DESC LIMIT 1;        -- Sofia Lindqvist, CEO, 185000
@@ -874,13 +938,13 @@ output will be read as "an actual value from the data".
 SELECT category_id, count(*) AS n,
        round(avg(price), 2)                               AS mean,
        percentile_cont(0.5) WITHIN GROUP (ORDER BY price) AS median,
-       round(avg(price) - percentile_cont(0.5) WITHIN GROUP (ORDER BY price), 2)
+       round(avg(price) - (percentile_cont(0.5) WITHIN GROUP (ORDER BY price))::numeric, 2)
          AS gap
 FROM   products GROUP BY category_id ORDER BY gap DESC;
 ```
-Category **3** (Laptops: 1899, 1099, 549) leads — mean 1182.33, median 1099.00.
-Category **4** (Phones: 999, 699, 299) is close behind — mean 665.67, median
-699.00, a *negative* gap, meaning it is left-skewed: one unusually cheap item
+Category **3** (Laptops: 1899, 1099, 549) leads — mean 1182.33, median 1099.
+Category **4** (Phones: 999, 699, 299) sits at the very bottom — mean 665.67,
+median 699, a *negative* gap (−33.33), meaning it is left-skewed: one unusually cheap item
 drags the mean below the middle.
 
 The general reading: a positive gap means a few expensive outliers; a negative

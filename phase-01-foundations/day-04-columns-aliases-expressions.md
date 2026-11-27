@@ -446,6 +446,21 @@ it'll make sense then.
   `unit_price` on the line (as this schema does, capturing price at sale time)
   and compute the total. Day 64.
 
+
+### 📖 Terms used above that you haven't learned yet
+
+The answers above mention a few ideas from later in the program. You only
+need to *recognise* them today (RULES.md → R18): what each is, and where it
+lives. Run the **▶ See it now** commands — seeing beats reading.
+
+| Term | What it means | ▶ See it now | Taught on |
+|---|---|---|---|
+| index (B-tree) | A lookup structure — like the index at the back of a book — that lets PostgreSQL find rows without reading the whole table. B-tree is the default kind: a sorted tree of values. | `\d products` — the `Indexes:` section lists `products_pkey … btree (product_id)`, an index PostgreSQL built automatically for the primary key. | Day 74 |
+| `WHERE` | Keeps only the rows that satisfy a condition. | — | Day 7 |
+| DDL | Data Definition Language: the statements that create and change tables (`CREATE TABLE`, `ALTER TABLE`). | `\d orders` shows the *result* of DDL — the columns, types and rules someone defined. | Day 53 |
+| generated column | A column whose value is computed from other columns and stored automatically. | — | Day 71 |
+| denormalization | Deliberately storing a derived or duplicated value (e.g. an order total) to make reads faster or preserve history. | — | Day 64 |
+
 ---
 
 ## Practice
@@ -729,18 +744,14 @@ binary floating point is not associative or distributive. This is the whole
 argument for `numeric` in financial code, in three lines of SQL — and it is a
 strong thing to be able to demonstrate in an interview.
 
-**54.** Several good answers:
+**54.** A boolean flag column:
 ```sql
--- a boolean flag column
 SELECT product_name, stock_quantity, stock_quantity = 0 AS out_of_stock
 FROM   products;
-
--- or a text marker that stands out when scanning
-SELECT product_name || CASE WHEN stock_quantity = 0 THEN '  <-- OUT OF STOCK'
-                            ELSE '' END
-FROM   products;      -- CASE is Day 17; the boolean version is today's tool
 ```
-The honest Day-4 answer is the first one. Filtering to *only* the out-of-stock
+A text marker such as `<-- OUT OF STOCK` next to the name would stand out more
+when scanning, but choosing between two texts needs `CASE` (Day 17). The
+boolean is the honest Day-4 answer. Filtering to *only* the out-of-stock
 rows needs `WHERE` — tomorrow's neighbour, Day 7.
 
 ---

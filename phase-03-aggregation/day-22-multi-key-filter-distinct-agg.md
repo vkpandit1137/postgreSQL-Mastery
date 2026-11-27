@@ -453,6 +453,58 @@ If you can narrate that, you understand aggregation.
   distinct counts, which are mergeable across days — a property exact counts
   don't have. Days 80, 90, 103.
 
+
+### 🏢 Reported in real interviews
+
+- **Meta** (reported) — *"Click-through rate per app for one year, to 2 decimal
+  places."* Per-group conditional ratio. Recast — delivered percentage per
+  shipping country for 2024:
+  ```sql
+  SELECT shipping_country,
+         round(100.0 * count(*) FILTER (WHERE status = 'delivered') / count(*), 2)
+           AS delivered_pct
+  FROM   orders
+  WHERE  order_date >= '2024-01-01' AND order_date < '2025-01-01'
+  GROUP  BY shipping_country
+  ORDER  BY delivered_pct, shipping_country;   -- 17 rows, Czechia 0.00 first
+  ```
+- **Amazon, Apple** (both reported) — *"Monthly average star rating for each
+  product, to 2 decimal places."* Two grouping keys:
+  ```sql
+  SELECT EXTRACT(MONTH FROM created_at)::int AS mth,
+         product_id,
+         round(avg(rating), 2)              AS avg_stars
+  FROM   reviews
+  WHERE  created_at >= '2024-01-01' AND created_at < '2025-01-01'
+  GROUP  BY 1, 2
+  ORDER  BY 1, 2;                              -- 36 rows
+  ```
+  Say out loud why `EXTRACT(MONTH …)` is acceptable here and dangerous in
+  general: the `WHERE` restricts to one year, so month numbers can't merge two
+  Januaries (Day 15).
+- **Amazon** (reported) — *"How many people purchased on more than one
+  different day?"* `count(DISTINCT …)` inside `HAVING`:
+  ```sql
+  SELECT customer_id, count(DISTINCT order_date) AS order_days
+  FROM   orders
+  GROUP  BY customer_id
+  HAVING count(DISTINCT order_date) > 1
+  ORDER  BY customer_id;                       -- 15 customers
+  ```
+  The trap: `count(*) > 1` counts *orders*, and two orders on the same day
+  would wrongly qualify.
+
+
+### 📖 Terms used above that you haven't learned yet
+
+The answers above mention a few ideas from later in the program. You only
+need to *recognise* them today (RULES.md → R18): what each is, and where it
+lives. Run the **▶ See it now** commands — seeing beats reading.
+
+| Term | What it means | ▶ See it now | Taught on |
+|---|---|---|---|
+| PL/pgSQL | PostgreSQL's built-in procedural language for writing functions with variables, loops and `IF`. | — | Day 92 |
+
 ---
 
 ## Practice

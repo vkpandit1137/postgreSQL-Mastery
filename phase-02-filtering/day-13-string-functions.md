@@ -33,7 +33,7 @@ SELECT substring('PostgreSQL' FROM 1 FOR 4);   -- 'Post'
 Python, Java, C or JavaScript, you will get this wrong at least twice today.
 
 ```sql
-SELECT position('S' IN 'PostgreSQL');          -- 9, not 8
+SELECT position('S' IN 'PostgreSQL');          -- 8, not 7
 ```
 
 ---
@@ -496,6 +496,23 @@ expression index on `lower(email)`, or a `citext` column. Using the word
   discipline; (b) is transparent but a non-core type; (c) keeps the original
   casing while enforcing uniqueness — usually the best answer. Days 66, 79.
 
+
+### 📖 Terms used above that you haven't learned yet
+
+The answers above mention a few ideas from later in the program. You only
+need to *recognise* them today (RULES.md → R18): what each is, and where it
+lives. Run the **▶ See it now** commands — seeing beats reading.
+
+| Term | What it means | ▶ See it now | Taught on |
+|---|---|---|---|
+| index (B-tree) | A lookup structure — like the index at the back of a book — that lets PostgreSQL find rows without reading the whole table. B-tree is the default kind: a sorted tree of values. | `\d products` — the `Indexes:` section lists `products_pkey … btree (product_id)`, an index PostgreSQL built automatically for the primary key. | Day 74 |
+| expression index | An index on a computed value such as `lower(email)`, so queries that filter on that expression can use it. | — | Day 79 |
+| sargable | Written so an index *can* be used: the column is compared directly (`hire_date >= …`), not wrapped in a function (`EXTRACT(… FROM hire_date)`). | — | Day 74 |
+| `citext` | A case-insensitive text type provided by an extension. | — | Day 66 |
+| extension | An add-on module installed into a database to provide extra types or functions. | `\dx` — lists installed extensions; a fresh database has only `plpgsql`. | Day 103 |
+| constraint | A rule the database enforces on the data, rejecting any row that breaks it (`NOT NULL`, `UNIQUE`, `CHECK`, keys). | `\d customers` — see `Check constraints:` and the `UNIQUE CONSTRAINT` on `email` under `Indexes:`. | Day 55 |
+| normalization | Designing tables so each fact is stored once, avoiding contradictions when data changes. | — | Day 63 |
+
 ---
 
 ## Practice
@@ -599,9 +616,8 @@ expression index on `lower(email)`, or a `citext` column. Using the word
 71. Without using `length()`, find the products whose name is exactly 10
     characters long.
 72. `SELECT lpad('1234567', 4, '0');` silently truncates. Write a version that
-    pads when short but leaves the value intact when long. (Hint: `greatest` —
-    you've not met it, but guess what it does, then check with `\h` or the
-    docs.)
+    pads when short but leaves the value intact when long. (Hint: find out what
+    `repeat('0', -3)` returns.)
 73. Explain which of these could use a B-tree index on `customers(email)`:
     ```sql
     WHERE email = 'a@b.com'
@@ -791,12 +807,13 @@ eye is exactly the kind of thing computers should do.
 
 **72.**
 ```sql
-SELECT lpad('1234567', greatest(length('1234567'), 4), '0');   -- '1234567'
-SELECT lpad('42',      greatest(length('42'), 4),      '0');   -- '0042'
+SELECT repeat('0', 4 - length('1234567')) || '1234567';   -- '1234567'
+SELECT repeat('0', 4 - length('42'))      || '42';        -- '0042'
 ```
-`greatest(a, b)` returns the larger argument — you meet it formally on Day 17.
-Using the greater of "desired width" and "actual length" makes `lpad` pad
-without ever truncating.
+`repeat` with a zero or negative count returns an empty string, so this
+prepends exactly as many zeros as are missing — and none when the value is
+already long enough. On Day 17 you'll meet `greatest(a, b)`, which makes
+`lpad(s, greatest(length(s), 4), '0')` another way to say the same thing.
 
 **73.**
 

@@ -4,7 +4,7 @@
 > **Level** Absolute Beginner
 > **Time** 110–140 minutes
 > **Prerequisites** Days 01–13
-> **New concepts** `smallint`/`integer`/`bigint` · `numeric(p,s)` · `real`/`double precision` · integer division · `round`/`ceil`/`floor`/`trunc` · `abs`/`sign`/`mod`/`div` · `power`/`sqrt`/`exp`/`ln`/`log` · `random` · division by zero · overflow · scale propagation · why money is never a float
+> **New concepts** `smallint`/`integer`/`bigint` · `numeric(p,s)` · `real`/`double precision` · integer division · `round`/`ceil`/`floor`/`trunc` · `abs`/`sign`/`mod`/`div` · `power`/`sqrt`/`exp`/`ln`/`log` · `random` · division by zero and the `NULLIF` guard · overflow · scale propagation · why money is never a float
 
 ---
 
@@ -144,7 +144,7 @@ SELECT 10 / 3,                -- 3           wrong
 ⚠️ **Trap — casting the result is too late:**
 
 ```sql
-SELECT (10 / 3)::numeric;     -- 3.0   ← division already happened in integers
+SELECT (10 / 3)::numeric;     -- 3     ← division already happened in integers
 SELECT 10::numeric / 3;       -- 3.33… ← correct
 ```
 
@@ -456,6 +456,20 @@ Four things worth noting in that query:
   storage. Roughly an order of magnitude. Relevant when aggregating billions of
   rows, irrelevant for transactional money.
 
+
+### 📖 Terms used above that you haven't learned yet
+
+The answers above mention a few ideas from later in the program. You only
+need to *recognise* them today (RULES.md → R18): what each is, and where it
+lives. Run the **▶ See it now** commands — seeing beats reading.
+
+| Term | What it means | ▶ See it now | Taught on |
+|---|---|---|---|
+| lock | A marker a session places on a row or table so that others can't change it at the same moment. | — | Day 86 |
+| `NULLIF` | Returns `NULL` when two values are equal — the standard guard against division by zero. | — | Day 17 |
+| primary / foreign key | A primary key uniquely identifies each row; a foreign key is a column that must match a primary key in another table. | `\d orders` — `PRIMARY KEY` under `Indexes:`, and the `Foreign-key constraints:` section. | Day 26 |
+| replica | A copy of the database kept continuously in sync, often used for read-only queries. | — | Day 101 |
+
 ---
 
 ## Practice
@@ -468,7 +482,7 @@ Four things worth noting in that query:
 2. `10 / 3` and `10 % 3`.
 3. `-10 / 3` and `-10 % 3`. Explain the sign.
 4. `10 / 3` as a decimal, three different ways.
-5. `(10 / 3)::numeric` — why is it `3.0`?
+5. `(10 / 3)::numeric` — why is it `3`, not `3.333…`?
 6. `div(10, 3)` and `mod(10, 3)`.
 7. `round(2.5)`, `round(-2.5)`, `round(3.4999)`.
 8. `ceil(2.1)`, `floor(2.9)`, `trunc(2.9)`, `trunc(-2.9)`.
@@ -567,9 +581,9 @@ Four things worth noting in that query:
 72. `SELECT floor(random() * 100)::int;` gives 0–99 and
     `SELECT round(random() * 100)::int;` gives 0–100. Explain why the second is
     a subtly biased way to pick a number in a range.
-73. Work out, without running it, what `SELECT round(2.675, 2);` returns for
-    `numeric`, and what it would return for `float8`. Then check. (This exact
-    value is a famous floating-point example.)
+73. Work out, without running it, what `SELECT 0.1 + 0.2 = 0.3;` returns, and
+    what `SELECT 0.1::float8 + 0.2::float8 = 0.3::float8;` returns. Then check.
+    (This exact sum is the most famous floating-point example there is.)
 74. `orders.order_id` is an `integer`. Compute how many more orders could be
     inserted before overflow, using `SHOW`-free pure SQL.
 75. Design question: your team stores money as `float8` in an existing table
@@ -588,7 +602,7 @@ Four things worth noting in that query:
 **3.** `-3`, `-1`. Integer division truncates **toward zero**, so −3.33 becomes
 −3 (not −4), and the remainder takes the sign of the dividend.
 **4.** `10.0 / 3`, `10::numeric / 3`, `10 / 3.0`
-**5.** `3.0`. The division `10 / 3` ran first in integer arithmetic, producing
+**5.** `3`. The division `10 / 3` ran first in integer arithmetic, producing
 `3`; the cast then converted `3` to `numeric`. The precision was lost before the
 cast existed.
 **6.** `3`, `1`
@@ -736,7 +750,7 @@ FROM   (VALUES (0.5),(1.5),(2.5),(3.5)) AS t(n);
 (`VALUES` as a row source is formally Day 39; it's used here only to keep the
 comparison on one screen. Four separate `SELECT`s are equally fine.)
 
-**68.** `(10 / 3)::numeric` = `3.0`; `10::numeric / 3` = `3.333…`.
+**68.** `(10 / 3)::numeric` = `3`; `10::numeric / 3` = `3.333…`.
 **Cast the operand, not the result** — by the time you cast the result, the
 integer division has already thrown the fraction away.
 
@@ -785,22 +799,26 @@ half as likely** as the others: 0 comes only from [0, 0.005) and 100 only from
 The general rule for a uniform integer in `[lo, hi]` is
 `lo + floor(random() * (hi - lo + 1))`.
 
-**73.** `SELECT round(2.675, 2);` on `numeric` → **2.68**, because `numeric`
-stores 2.675 exactly and rounds half away from zero.
-`SELECT round(2.675::float8::numeric, 2);` → **2.67**, because the nearest
-`float8` to 2.675 is actually 2.67499999999999982..., which rounds down.
-
-This is the canonical floating-point rounding surprise — it is the reason
-`round(2.675, 2)` returns `2.67` in Python and JavaScript — and PostgreSQL gets
-the *right* answer only because `numeric` is exact. Being able to explain this
-is a strong signal in an interview.
-
-**74.**
+**73.**
 ```sql
-SELECT 2147483647 - max_id AS remaining
-FROM   (SELECT max(order_id) AS max_id FROM orders) AS t;
+SELECT 0.1 + 0.2 = 0.3;                                  -- t
+SELECT 0.1::float8 + 0.2::float8 = 0.3::float8;          -- f
+SELECT 0.1::float8 + 0.2::float8;                        -- 0.30000000000000004
 ```
-…except `max()` and subqueries are Days 19 and 39. With today's tools:
+`numeric` stores 0.1, 0.2 and 0.3 exactly, so the sum is exactly 0.3. `float8`
+stores the nearest **binary** fraction to each — none of the three can be
+represented exactly — and the tiny errors don't cancel. This is why an equality
+test on floats is a bug, and why money is `numeric`.
+
+💡 You may have read that `round(2.675, 2)` gives `2.67` "because of floating
+point". That's true in Python and JavaScript. In PostgreSQL 16,
+`round(2.675::float8::numeric, 2)` returns **2.68**: converting a `float8` to
+`numeric` first rounds it to 15 significant digits (`2.675`), which hides the
+binary error. Verified by running it — don't trust folklore about one language
+to hold in another. Being able to explain both halves is a strong interview
+signal.
+
+**74.** With today's tools:
 ```sql
 SELECT 2147483647 - order_id AS remaining
 FROM   orders ORDER BY order_id DESC LIMIT 1;

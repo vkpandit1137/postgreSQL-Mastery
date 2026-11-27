@@ -73,6 +73,8 @@ postgresql-mastery/
 │   ├── explain-plan-reading-guide.md
 │   ├── isolation-levels-matrix.md
 │   ├── data-type-selection-guide.md
+│   ├── dbms-theory-for-interviews.md
+│   ├── company-interview-questions.md
 │   └── interview-rapid-reference.md
 │
 ├── phase-01-foundations/              Days 01–06   · Absolute Beginner
@@ -157,15 +159,15 @@ postgresql-mastery/
 
 | Day | File | New concepts |
 |-----|------|--------------|
-| 26 | `day-26-keys-and-relationships.md` | Primary/foreign keys conceptually, 1:1, 1:N, M:N, reading an ER diagram, our schema map |
+| 26 | `day-26-keys-and-relationships.md` | Primary/foreign keys conceptually, 1:1, 1:N, M:N, reading an ER diagram, our schema map, **relational algebra** (σ π × ⋈ ∪ − ρ) and how SQL maps onto it |
 | 27 | `day-27-inner-join.md` | `INNER JOIN ... ON`, table aliases, join cardinality, row multiplication |
 | 28 | `day-28-left-and-right-join.md` | `LEFT JOIN`, `RIGHT JOIN`, NULL-extended rows, preserving the driving table |
 | 29 | `day-29-full-join-and-anti-joins.md` | `FULL OUTER JOIN`, anti-join pattern (`LEFT JOIN ... WHERE x IS NULL`), finding missing data |
 | 30 | `day-30-multi-table-joins.md` | 3, 4, 5-table joins, join chains, fan-out and double-counting |
 | 31 | `day-31-checkpoint-5.md` | ✅ **Checkpoint 5** — joins, 70 problems |
 | 32 | `day-32-self-cross-nonequi-joins.md` | Self joins, `CROSS JOIN`, non-equi joins, `USING` vs `ON`, why `NATURAL JOIN` is a trap |
-| 33 | `day-33-set-operations.md` | `UNION`, `UNION ALL`, `INTERSECT`, `EXCEPT`, column compatibility, ordering set results |
-| 34 | `day-34-joins-plus-aggregation.md` | Joins + `GROUP BY` + `HAVING` together, the aggregate-before-join pattern |
+| 33 | `day-33-set-operations.md` | `UNION`, `UNION ALL`, `INTERSECT`, `EXCEPT`, column compatibility, ordering set results, set vs bag semantics |
+| 34 | `day-34-joins-plus-aggregation.md` | Joins + `GROUP BY` + `HAVING` together, the aggregate-before-join pattern (first look at a grouped query in `FROM`), percent-of-total via a one-row aggregate |
 | 35 | `day-35-checkpoint-6-mini-project.md` | ✅ **Checkpoint 6** + **Mini-project 1**: full business reporting suite |
 
 ---
@@ -181,7 +183,7 @@ postgresql-mastery/
 | 36 | `day-36-scalar-subqueries.md` | Subquery returning one value, in `SELECT`/`WHERE`, "more than one row returned" error |
 | 37 | `day-37-in-any-all-subqueries.md` | `IN (SELECT ...)`, `ANY`/`SOME`, `ALL`, the `NOT IN` + NULL disaster |
 | 38 | `day-38-exists-and-correlated.md` | `EXISTS`, `NOT EXISTS`, correlated subqueries, per-row evaluation model |
-| 39 | `day-39-derived-tables.md` | Subqueries in `FROM`, mandatory aliases, multi-level aggregation |
+| 39 | `day-39-derived-tables.md` | Subqueries in `FROM` in full (first met on Day 34), aliases (optional since PostgreSQL 16, required by most other databases and older versions), multi-level aggregation |
 | 40 | `day-40-checkpoint-7.md` | ✅ **Checkpoint 7** — subqueries, 70 problems |
 | 41 | `day-41-ctes-with.md` | `WITH`, naming steps, multiple CTEs, refactoring nested subqueries, materialization |
 | 42 | `day-42-recursive-ctes-1.md` | `WITH RECURSIVE` mechanics, anchor + recursive term, termination, `generate_series` |
@@ -217,17 +219,17 @@ postgresql-mastery/
 
 | Day | File | New concepts |
 |-----|------|--------------|
-| 53 | `day-53-create-table-and-types.md` | `CREATE TABLE`, choosing types, `text` vs `varchar`, `numeric` vs `float`, `timestamptz` always |
+| 53 | `day-53-create-table-and-types.md` | `CREATE TABLE`, choosing types, `text` vs `varchar`, `numeric` vs `float`, `timestamptz` always; a first single-row `INSERT … VALUES` and `DROP TABLE` so you can test what you build (Day 59 goes deep) |
 | 54 | `day-54-defaults-identity-sequences.md` | `DEFAULT`, `GENERATED ... AS IDENTITY`, `serial` (and why it's legacy), sequences, gaps |
 | 55 | `day-55-constraints.md` | `NOT NULL`, `UNIQUE`, `CHECK`, named constraints, multi-column uniqueness, NULLs in UNIQUE |
 | 56 | `day-56-primary-keys.md` | `PRIMARY KEY`, surrogate vs natural, composite keys, `uuid` vs `bigint`, key design for scale |
-| 57 | `day-57-foreign-keys.md` | `REFERENCES`, `ON DELETE` / `ON UPDATE` actions, deferrable constraints, orphan prevention |
+| 57 | `day-57-foreign-keys.md` | `REFERENCES`, `ON DELETE` / `ON UPDATE` actions, deferrable constraints, orphan prevention; a first single-row `UPDATE … WHERE` / `DELETE … WHERE` to trigger those actions (Day 60 goes deep) |
 | 58 | `day-58-checkpoint-10.md` | ✅ **Checkpoint 10** — build a schema from scratch, 50 problems |
 | 59 | `day-59-insert-deep-dive.md` | `INSERT`, multi-row, `INSERT ... SELECT`, `DEFAULT VALUES`, `RETURNING`, `COPY`, bulk loading |
 | 60 | `day-60-update-delete.md` | `UPDATE ... FROM`, `DELETE ... USING`, `RETURNING`, safe-delete workflow, `TRUNCATE` vs `DELETE` |
 | 61 | `day-61-upsert-and-merge.md` | `ON CONFLICT DO NOTHING/UPDATE`, `EXCLUDED`, conflict targets, `MERGE`, idempotent writes |
 | 62 | `day-62-alter-table-migrations.md` | `ALTER TABLE`, adding/dropping columns, type changes, lock implications, zero-downtime migration playbook |
-| 63 | `day-63-normalization.md` | Functional dependencies, 1NF → 2NF → 3NF → BCNF, worked normalization of a bad schema |
+| 63 | `day-63-normalization.md` | Functional dependencies, Armstrong's axioms, attribute closure, candidate keys, 1NF → 2NF → 3NF → BCNF (4NF/5NF awareness), lossless & dependency-preserving decomposition, worked normalization of a bad schema |
 | 64 | `day-64-modeling-and-denormalization.md` | ER modeling from requirements, when to denormalize, history tables, schemas & namespacing |
 | 65 | `day-65-checkpoint-11-design-project.md` | ✅ **Checkpoint 11** + **Mini-project 3**: design & build a ticketing system schema |
 
@@ -240,7 +242,7 @@ postgresql-mastery/
 
 | Day | File | New concepts |
 |-----|------|--------------|
-| 66 | `day-66-text-collation-regex.md` | Encoding, collation, `citext`, case-insensitive design, full regex (`~ ~* regexp_replace regexp_matches`) |
+| 66 | `day-66-text-collation-regex.md` | Encoding, escape strings `E'…'`, Unicode normalization, collation (libc/ICU, nondeterministic, versions), `citext`, case-insensitive design, full regex (`~ ~* regexp_replace regexp_matches`, `regexp_count` family) |
 | 67 | `day-67-full-text-search.md` | `tsvector`, `tsquery`, `to_tsvector`, `@@`, `ts_rank`, dictionaries, `websearch_to_tsquery`, GIN indexing |
 | 68 | `day-68-json-jsonb.md` | `json` vs `jsonb`, `-> ->> #> #>> @> ?`, `jsonb_set`, `jsonb_array_elements`, `jsonb_to_record`, when NOT to use JSON |
 | 69 | `day-69-arrays.md` | Array literals, indexing, slicing, `ANY/ALL`, `unnest`, `array_agg` round-trip, `@> && \|\|`, GIN on arrays |
@@ -258,13 +260,13 @@ postgresql-mastery/
 
 | Day | File | New concepts |
 |-----|------|--------------|
-| 73 | `day-73-storage-internals.md` | Pages, heap tuples, tuple headers, `ctid`, TOAST, fillfactor, table bloat, row size math |
-| 74 | `day-74-btree-indexes.md` | `CREATE INDEX`, B-tree structure, sargability, multi-column order, index-only scans, `INCLUDE` |
+| 73 | `day-73-storage-internals.md` | Memory/disk hierarchy, pages & block-size trade-offs, heap tuples, tuple headers, `ctid`, TOAST, fillfactor, table bloat, row size math, heap tables vs clustered (InnoDB) storage |
+| 74 | `day-74-btree-indexes.md` | `CREATE INDEX`, B+-tree theory (fan-out, height, splits), sargability, multi-column order, index-only scans, `INCLUDE` |
 | 75 | `day-75-explain-basics.md` | `EXPLAIN`, node types, cost units, estimated vs actual rows, reading a plan tree |
 | 76 | `day-76-explain-analyze-deep.md` | `EXPLAIN (ANALYZE, BUFFERS, VERBOSE, SETTINGS)`, loops, timing, buffer hits, spills to disk |
-| 77 | `day-77-scans-and-join-algorithms.md` | Seq/Index/Bitmap scans, Nested Loop / Hash Join / Merge Join, when each wins, parallel plans |
-| 78 | `day-78-statistics-and-planner.md` | `ANALYZE`, `pg_stats`, selectivity, correlation, extended statistics, planner GUCs, bad-estimate debugging |
-| 79 | `day-79-index-types.md` | GIN, GiST, BRIN, Hash, SP-GiST, partial, expression, covering, unique, `CONCURRENTLY`, index bloat |
+| 77 | `day-77-scans-and-join-algorithms.md` | Seq/Index/Bitmap scans, Nested Loop / Hash Join / Merge Join and their costs, external sort, when each wins, parallel plans |
+| 78 | `day-78-statistics-and-planner.md` | Cost-based optimisation & join ordering (DP, GEQO), `ANALYZE`, `pg_stats`, selectivity, correlation, extended statistics, planner GUCs, bad-estimate debugging |
+| 79 | `day-79-index-types.md` | GIN, GiST, BRIN, Hash, SP-GiST, partial, expression, covering, unique, `CONCURRENTLY`, index bloat & `REINDEX`, B-trees vs LSM-trees (why Cassandra/RocksDB differ) |
 | 80 | `day-80-query-tuning-workshop.md` | 12 slow queries, diagnosed and rewritten; anti-patterns; `pg_stat_statements` |
 | 81 | `day-81-checkpoint-13.md` | ✅ **Checkpoint 13** — performance, 40 diagnosis problems |
 
@@ -279,10 +281,10 @@ postgresql-mastery/
 | Day | File | New concepts |
 |-----|------|--------------|
 | 82 | `day-82-transactions-acid.md` | `BEGIN/COMMIT/ROLLBACK`, ACID, autocommit, `SAVEPOINT`, aborted-transaction state |
-| 83 | `day-83-isolation-levels.md` | Dirty/non-repeatable/phantom reads, Read Committed, Repeatable Read, Serializable, serialization failures & retry loops |
-| 84 | `day-84-mvcc.md` | Snapshots, `xmin`/`xmax`, visibility rules, why UPDATE is DELETE+INSERT, long transactions as a hazard |
+| 83 | `day-83-isolation-levels.md` | Dirty/non-repeatable/phantom reads, write skew, serializability theory (schedules, conflict graphs), Read Committed, Repeatable Read, Serializable (SSI), serialization failures & retry loops |
+| 84 | `day-84-mvcc.md` | Snapshots, `xmin`/`xmax`, visibility rules, why UPDATE is DELETE+INSERT, long transactions as a hazard, Postgres MVCC vs undo-log MVCC (InnoDB/Oracle) |
 | 85 | `day-85-vacuum-and-bloat.md` | Dead tuples, `VACUUM`, `VACUUM FULL`, autovacuum tuning, freeze & xid wraparound, visibility map |
-| 86 | `day-86-locking-and-deadlocks.md` | Row vs table locks, lock modes & conflict matrix, `FOR UPDATE/SHARE`, `NOWAIT`, `SKIP LOCKED`, deadlock anatomy, `pg_locks` |
+| 86 | `day-86-locking-and-deadlocks.md` | Two-phase locking (2PL, strict 2PL), row vs table locks, lock modes & conflict matrix, `FOR UPDATE/SHARE`, `NOWAIT`, `SKIP LOCKED`, deadlock detection vs prevention, `pg_locks` |
 | 87 | `day-87-concurrency-patterns.md` | Job queues, optimistic locking with version columns, idempotency keys, advisory locks, contention-free counters |
 | 88 | `day-88-checkpoint-14.md` | ✅ **Checkpoint 14** — concurrency scenarios, 45 problems |
 
@@ -316,8 +318,8 @@ postgresql-mastery/
 | 97 | `day-97-row-level-security.md` | `ENABLE ROW LEVEL SECURITY`, policies, `USING` vs `WITH CHECK`, multi-tenant isolation, RLS performance |
 | 98 | `day-98-configuration-and-memory.md` | `postgresql.conf`, `shared_buffers`, `work_mem`, `maintenance_work_mem`, `effective_cache_size`, WAL settings, `ALTER SYSTEM` |
 | 99 | `day-99-connections-and-pooling.md` | Process-per-connection model, connection limits, PgBouncer modes, prepared statements & pooling conflicts |
-| 100 | `day-100-backup-and-restore.md` | `pg_dump` formats, `pg_restore`, `pg_dumpall`, `pg_basebackup`, WAL archiving, PITR, restore drills |
-| 101 | `day-101-replication-and-ha.md` | WAL, streaming replication, sync vs async, replica lag, failover, logical replication, publications/subscriptions |
+| 100 | `day-100-backup-and-restore.md` | WAL & crash-recovery theory (redo/undo, checkpoints, ARIES vs Postgres), `pg_dump` formats, `pg_restore`, `pg_dumpall`, `pg_basebackup`, WAL archiving, PITR, restore drills |
+| 101 | `day-101-replication-and-ha.md` | WAL, streaming replication, sync vs async, replica lag, failover, consensus at a high level (Raft/Paxos, Patroni), logical replication, publications/subscriptions |
 | 102 | `day-102-partitioning.md` | Range/list/hash partitioning, partition pruning, attach/detach, indexes on partitions, time-series retention |
 | 103 | `day-103-extensions.md` | `CREATE EXTENSION`, `pg_stat_statements`, `pgcrypto`, `postgres_fdw`, `pg_trgm`, `PostGIS`, `TimescaleDB`, `pgvector` |
 | 104 | `day-104-monitoring-and-incidents.md` | `pg_stat_activity`, `pg_stat_user_tables`, cache hit ratio, bloat queries, killing queries, incident playbooks |
@@ -335,13 +337,13 @@ postgresql-mastery/
 |-----|------|--------------|
 | 106 | `day-106-schema-design-patterns.md` | Multi-tenancy (3 models), soft deletes, temporal/bitemporal tables, event sourcing, outbox pattern, EAV |
 | 107 | `day-107-anti-patterns.md` | 30 anti-patterns with the production incident each one causes |
-| 108 | `day-108-scaling-strategies.md` | Vertical limits, read replicas & lag, caching layers, sharding approaches, Citus, CQRS, when to move off Postgres |
+| 108 | `day-108-scaling-strategies.md` | Vertical limits, read replicas & lag, caching layers, sharding approaches, Citus, CQRS, CAP & PACELC, consistency models, 2PC & distributed transactions, SQL vs NoSQL, when to move off Postgres |
 | 109 | `day-109-postgres-in-the-real-stack.md` | ORMs & N+1, migrations in CI/CD, testing against real Postgres, observability, cost, Postgres vs MySQL/Mongo/Redis/warehouses |
 | 110 | `day-110-case-study-ecommerce.md` | End-to-end: inventory, orders, payments, idempotency, reporting, hot-row contention |
 | 111 | `day-111-case-study-multitenant-saas.md` | End-to-end: tenancy, RLS, per-tenant limits, noisy neighbours, migrations across 10k tenants |
 | 112 | `day-112-case-study-timeseries-analytics.md` | End-to-end: high-rate ingest, partitioning, rollups, retention, BRIN, compression |
-| 113 | `day-113-interview-drill-sql.md` | **90 SQL interview problems** from junior → staff, with model solutions & follow-ups |
-| 114 | `day-114-interview-drill-internals-design.md` | **120 verbal questions**: internals, trade-offs, incident scenarios, system design rubric |
+| 113 | `day-113-interview-drill-sql.md` | **90 SQL interview problems** from junior → staff, including publicly reported company questions (🏢), with model solutions & follow-ups |
+| 114 | `day-114-interview-drill-internals-design.md` | **120 verbal questions**: DBMS theory, internals, trade-offs, incident scenarios, system design rubric, top-tier company loop walkthrough |
 | 115 | `day-115-capstone-and-final-assessment.md` | Capstone build + 3-hour final exam + scoring rubric + what to do next |
 
 ---

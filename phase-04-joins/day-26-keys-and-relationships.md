@@ -1,0 +1,1311 @@
+# Day 26 — Keys and Relationships
+
+> **Phase** 4 · Joins & Set Operations
+> **Level** Confident Beginner
+> **Time** 90–120 minutes
+> **Prerequisites** Days 01–25
+> **New concepts** Why data is split across tables · keys: superkey, candidate key, primary key, alternate key · natural vs surrogate keys · composite keys · foreign keys and referential integrity · reading keys with `\d` · one-to-one, one-to-many, many-to-many · junction tables · optional vs mandatory relationships · self-referencing relationships · reading an ER diagram (crow's foot) · relational algebra: σ π ρ × ⋈ ∪ − ∩ · set vs bag semantics
+
+---
+
+## Why this matters
+
+For 25 days every query has touched exactly one table, and you have hit the
+same wall again and again: *"revenue per customer **name**"*, *"orders that were
+never paid"*, *"products by category **name**"*. The information exists — it is
+just in two different tables.
+
+Tomorrow you learn `JOIN`, the operation that combines them. But a join is only
+ever as correct as your understanding of **how the tables relate**. Almost every
+wrong join in production — double-counted revenue, customers that vanish from a
+report, a query that returns 40,000 rows instead of 40 — comes from someone who
+didn't know, or didn't check, whether a relationship was one-to-one,
+one-to-many or many-to-many.
+
+Today has no new SQL keyword. It is the map you'll navigate by for the rest of
+the program, and it is also the day interviewers use to find out whether you
+understand *relational* databases or just memorised `SELECT`.
+
+---
+
+## Part 1 — Why the data is split up
+
+You already know `orders` has no customer name, only a `customer_id`. Here is
+the question "who placed order 13?", answered with today's tools — two queries:
+
+```sql
+SELECT order_id, customer_id, order_date
+FROM   orders
+WHERE  order_id = 13;
+```
+
+```
+ order_id | customer_id | order_date
+----------+-------------+------------
+       13 |          19 | 2024-03-27
+(1 row)
+```
+
+```sql
+SELECT customer_id, first_name, last_name, country
+FROM   customers
+WHERE  customer_id = 19;
+```
+
+```
+ customer_id | first_name | last_name | country
+-------------+------------+-----------+---------
+          19 | Michael    | O'Connor  | Ireland
+(1 row)
+```
+
+You just performed a join by hand: you read a value (`19`) out of one table and
+used it to look up a row in another. Tomorrow's `JOIN` does exactly this, for
+every row at once, in one query.
+
+**Why not just store the name on the order?** Customer 19 has placed four
+orders. If each order carried `first_name`, `last_name`, `email` and `country`,
+then:
+
+- the same facts would be stored four times (**redundancy**);
+- if Michael changes his email, four rows must change — miss one and the
+  database now disagrees with itself (an **update anomaly**);
+- you couldn't record a customer who hasn't ordered yet without inventing a
+  fake order (an **insertion anomaly**);
+- deleting his only order would delete the only record that he exists (a
+  **deletion anomaly**).
+
+Storing each fact **once**, in the table it belongs to, and linking tables by
+ids, avoids all four. That design discipline is called **normalisation** and
+gets a full day (Day 63). Today you learn to read its result.
+
+---
+
+## Part 2 — Keys
+
+A **key** is a column, or set of columns, whose values identify one row. There
+is a small vocabulary here that interviewers use precisely, so learn it
+precisely.
+
+| Term | Meaning | `customers` example |
+|---|---|---|
+| **Superkey** | Any set of columns that is unique for every row | `(customer_id)`, `(customer_id, email)`, `(email, country)` … |
+| **Candidate key** | A *minimal* superkey — remove any column and it's no longer unique | `(customer_id)`, `(email)` |
+| **Primary key** | The one candidate key chosen as *the* identifier | `customer_id` |
+| **Alternate key** | A candidate key that wasn't chosen | `email` |
+| **Composite key** | A key made of two or more columns | `order_items (order_id, product_id)` |
+| **Foreign key** | A column whose values must match a key in another (or the same) table | `orders.customer_id` → `customers.customer_id` |
+
+`(customer_id, email)` is a superkey but not a candidate key: `customer_id` alone
+is already unique, so `email` adds nothing. "Minimal" is the whole difference.
+
+### What PostgreSQL guarantees about a primary key
+
+From the documentation, a primary key constraint:
+
+- requires the values to be **unique and not null**;
+- automatically creates a **unique B-tree index** on the key column(s);
+- can appear **at most once** per table.
+
+### Reading keys with `\d`
+
+```
+shopdb=# \d orders
+                                   Table "public.orders"
+      Column      |     Type     | Collation | Nullable |             Default
+------------------+--------------+-----------+----------+----------------------------------
+ order_id         | integer      |           | not null | generated by default as identity
+ customer_id      | integer      |           | not null |
+ employee_id      | integer      |           |          |
+ order_date       | date         |           | not null |
+ status           | text         |           | not null |
+ shipping_city    | text         |           |          |
+ shipping_country | text         |           |          |
+ shipping_cost    | numeric(8,2) |           | not null | 0
+Indexes:
+    "orders_pkey" PRIMARY KEY, btree (order_id)
+Check constraints:
+    "orders_status_check" CHECK (status = ANY (ARRAY['pending'::text, 'paid'::text, 'shipped'::text, 'delivered'::text, 'cancelled'::text, 'returned'::text]))
+Foreign-key constraints:
+    "orders_customer_id_fkey" FOREIGN KEY (customer_id) REFERENCES customers(customer_id)
+    "orders_employee_id_fkey" FOREIGN KEY (employee_id) REFERENCES employees(employee_id)
+Referenced by:
+    TABLE "order_items" CONSTRAINT "order_items_order_id_fkey" FOREIGN KEY (order_id) REFERENCES orders(order_id) ON DELETE CASCADE
+    TABLE "payments" CONSTRAINT "payments_order_id_fkey" FOREIGN KEY (order_id) REFERENCES orders(order_id) ON DELETE CASCADE
+```
+
+Read it in four blocks:
+
+1. **`Indexes:` → `PRIMARY KEY`** — `order_id` identifies an order.
+2. **`Foreign-key constraints:`** — the arrows going **out** of this table:
+   every `orders.customer_id` must exist in `customers.customer_id`; every
+   non-`NULL` `orders.employee_id` must exist in `employees.employee_id`.
+3. **`Referenced by:`** — the arrows coming **in**: `order_items` and
+   `payments` both point at `orders`.
+4. **`Nullable`** — `customer_id` is `not null` (every order *must* have a
+   customer); `employee_id` is nullable (an order *may* have a salesperson).
+
+▶ **Try it.** Run `\d order_items`, `\d customers` and `\d employees`. For each,
+say out loud: its primary key, every foreign key and where it points, every
+table that references it, and any `UNIQUE` constraint.
+
+You can also list every key in the database with one query against the
+**information schema** — a set of standard, read-only views that describe the
+database itself:
+
+```sql
+SELECT table_name, constraint_name, constraint_type
+FROM   information_schema.table_constraints
+WHERE  table_schema = 'public'
+  AND  constraint_type IN ('PRIMARY KEY', 'FOREIGN KEY', 'UNIQUE')
+ORDER  BY table_name, constraint_type, constraint_name;
+```
+
+→ 25 rows: 9 primary keys, 11 foreign keys, 5 unique constraints.
+`information_schema` is **standard SQL** — the same query works on MySQL and
+SQL Server. PostgreSQL also has its own, more detailed catalogs (`pg_catalog`),
+which you'll meet on Day 73.
+
+### A key is a rule, not an observation
+
+```sql
+SELECT first_name, last_name, count(*)
+FROM   customers
+GROUP  BY first_name, last_name
+HAVING count(*) > 1;
+```
+
+```
+ first_name | last_name | count
+------------+-----------+-------
+(0 rows)
+```
+
+No two customers share a full name. Is `(first_name, last_name)` therefore a
+candidate key?
+
+**No.** Today's data happens to have no duplicates; nothing *prevents* a second
+Anna Muller from signing up tomorrow. A key is a statement about **every
+possible** valid state of the table — which is why it's enforced by a
+constraint, not discovered by a query. The duplicate finder (Day 21) can prove
+something is **not** a key; it can never prove that something **is** one.
+
+The data has a live demonstration:
+
+```sql
+SELECT first_name, last_name FROM customers WHERE first_name = 'Tom';
+```
+
+```
+ first_name | last_name
+------------+-----------
+ Tom        | Becker
+(1 row)
+```
+
+And employee 5 is also called Tom Becker. Same name, different tables,
+different email addresses — and nothing in the schema says whether they are the
+same human. Names identify nobody. That's why systems use ids.
+
+### Natural vs surrogate keys
+
+| | Natural key | Surrogate key |
+|---|---|---|
+| What | A real-world attribute that's unique: email, ISBN, country code | A meaningless id invented by the database: `customer_id` |
+| Pro | Meaningful; no extra column | Never changes; small; the same shape everywhere |
+| Con | Real-world "unique" things change (people change email) or aren't as unique as promised | Needs a separate `UNIQUE` constraint on the natural key, or duplicates creep in |
+
+`shopdb` uses surrogate primary keys everywhere and keeps natural keys as
+alternate keys (`customers.email`, `categories.category_name`). That's the most
+common design in practice; Day 56 goes deeper, including `uuid` versus
+`bigint` keys.
+
+---
+
+## Part 3 — Foreign keys and referential integrity
+
+A **foreign key** says: *every value in this column must match a key value in
+that table.* The documentation calls this **referential integrity**. It makes
+certain mistakes impossible — you cannot create an order for customer 999,
+because customer 999 doesn't exist.
+
+Three facts about foreign keys that matter tomorrow, and in interviews:
+
+1. **A foreign key must point at a primary key or a unique column.** It has to
+   identify exactly one row on the other side. That's what makes
+   `orders.customer_id` → `customers` a *many-to-one* link.
+
+2. **A `NULL` foreign key is allowed** (unless the column is `NOT NULL`) and
+   simply means "not linked". With the default rules, a row with a `NULL` in
+   its foreign-key column isn't checked at all.
+   ```sql
+   SELECT count(*) FROM products WHERE supplier_id IS NULL;   -- 1
+   ```
+   Product 25 has no supplier. On Day 27 you'll see that this row silently
+   disappears from an ordinary join. That's Day 28's whole reason for existing.
+
+3. 🎯 **PostgreSQL does not automatically index foreign-key columns.** The
+   primary key gets an index; the column that *points at* it doesn't:
+   ```sql
+   SELECT tablename, indexname
+   FROM   pg_indexes
+   WHERE  schemaname = 'public'
+   ORDER  BY tablename, indexname;
+   ```
+   → 14 rows. Look for an index on `orders.customer_id`, `order_items.order_id`
+   or `payments.order_id`: there isn't one. On 60 orders it doesn't matter.
+   On 60 million it's the difference between a join taking milliseconds and
+   minutes, and between deleting a customer instantly and locking a table
+   (Days 57, 74). "Do you index your foreign keys?" is a classic
+   senior-interview question — and in PostgreSQL the answer is "only if I
+   create the index myself".
+
+💡 **Other databases.** MySQL's InnoDB engine *does* create an index on a
+foreign-key column automatically if there isn't one. PostgreSQL and SQL Server
+don't. Knowing that difference is exactly the kind of detail R12 asks for.
+
+---
+
+## Part 4 — The three kinds of relationship
+
+Every link between two tables has a **cardinality**: how many rows on each side
+can be connected to how many on the other.
+
+### One-to-many (1:N) — the workhorse
+
+One customer has **many** orders; each order has exactly **one** customer. The
+foreign key always lives on the **many** side (`orders.customer_id`).
+
+Prove it from the data:
+
+```sql
+SELECT customer_id, count(*) AS orders
+FROM   orders
+GROUP  BY customer_id
+ORDER  BY orders DESC, customer_id
+LIMIT  5;
+```
+
+```
+ customer_id | orders
+-------------+--------
+           3 |      7
+           1 |      6
+           6 |      6
+           5 |      4
+          10 |      4
+(5 rows)
+```
+
+One customer, up to seven orders. And the other direction needs no query at
+all: `orders.customer_id` is a single column, so one order can hold only one
+customer.
+
+**Zero is allowed on the "many" side**:
+
+```sql
+SELECT count(DISTINCT customer_id) AS customers_with_orders,
+       count(*)                    AS orders
+FROM   orders;
+```
+
+```
+ customers_with_orders | orders
+-----------------------+--------
+                    20 |     60
+(1 row)
+```
+
+24 customers, but only 20 appear in `orders`. Four customers have **zero**
+orders. Which four? You can't list them with one query today: they are
+precisely the customers whose ids are *absent* from `orders`, and finding rows
+by their absence in another table is Day 29's anti-join. Remember the number
+4 — it is how you'll check your answers for the next week.
+
+The 1:N relationships in `shopdb`:
+
+| One | Many | Foreign key |
+|---|---|---|
+| customer | orders | `orders.customer_id` |
+| employee | orders | `orders.employee_id` (optional) |
+| order | order items | `order_items.order_id` |
+| order | payments | `payments.order_id` |
+| product | order items | `order_items.product_id` |
+| product | reviews | `reviews.product_id` |
+| customer | reviews | `reviews.customer_id` |
+| supplier | products | `products.supplier_id` (optional) |
+| category | products | `products.category_id` |
+
+### Many-to-many (M:N) — needs a table in the middle
+
+One order contains **many** products; one product appears in **many** orders.
+
+```sql
+SELECT order_id, count(*) AS products
+FROM   order_items
+GROUP  BY order_id
+ORDER  BY products DESC, order_id
+LIMIT  3;
+```
+
+```
+ order_id | products
+----------+----------
+       30 |        4
+       38 |        4
+        3 |        3
+(3 rows)
+```
+
+```sql
+SELECT product_id, count(*) AS orders
+FROM   order_items
+GROUP  BY product_id
+ORDER  BY orders DESC, product_id
+LIMIT  3;
+```
+
+```
+ product_id | orders
+------------+--------
+          7 |      9
+          1 |      6
+          8 |      6
+(3 rows)
+```
+
+A relational table can't hold a many-to-many link directly: `orders` would need
+a column for "all my products", and `products` a column for "all my orders".
+So the relationship becomes **a table of its own** — a **junction table** (also
+called a join table, bridge table or associative table). `order_items` is
+ours: each row links one order to one product, and **two one-to-many
+relationships** make one many-to-many:
+
+```
+orders 1 ──< order_items >── 1 products
+```
+
+The junction table usually also carries facts about *the link itself* —
+`quantity`, `unit_price` and `discount_pct` belong neither to the order nor to
+the product, but to "this product in this order".
+
+Its composite unique key `(order_id, product_id)` says a product appears at
+most once per order:
+
+```sql
+SELECT order_id, product_id, count(*)
+FROM   order_items
+GROUP  BY order_id, product_id
+HAVING count(*) > 1;
+```
+
+```
+ order_id | product_id | count
+----------+------------+-------
+(0 rows)
+```
+
+`reviews` is also a junction table — between customers and products — with its
+own unique key `(product_id, customer_id)`: one review per customer per product.
+
+⚠️ **The trap that tomorrow is about.** Because an order has *many* items, any
+time you combine an order with its items, the order's row is **repeated once
+per item**. Order 30 has four items, so combining them produces four rows for
+order 30 — and if you then add up `shipping_cost`, you add order 30's shipping
+four times. This is called **fan-out**, and it is the most common cause of
+wrong numbers in SQL. Day 30 is devoted to it. Knowing the cardinality before
+you join is how you see it coming.
+
+### One-to-one (1:1) — rarer than you think
+
+Each row on one side links to **at most one** row on the other, and vice versa.
+`shopdb` has none. Typical real examples:
+
+- `users` and `user_profiles` — rarely-read, bulky columns split into their own
+  table;
+- `employees` and `employee_security_clearances` — sensitive columns kept apart
+  with stricter access (Day 96);
+- a table split because most rows don't have the optional columns.
+
+It's implemented as a foreign key that is **also unique** (often the foreign key
+*is* the primary key of the second table). Without the `UNIQUE`, it's just
+1:N.
+
+### Optional vs mandatory
+
+Cardinality has a *minimum* as well as a maximum:
+
+```sql
+SELECT count(*)                     AS orders,
+       count(employee_id)           AS with_salesperson,
+       count(*) - count(employee_id) AS self_service
+FROM   orders;
+```
+
+```
+ orders | with_salesperson | self_service
+--------+------------------+--------------
+     60 |               54 |            6
+(1 row)
+```
+
+- `orders.customer_id` is `NOT NULL` → every order has **exactly one** customer
+  (mandatory).
+- `orders.employee_id` is nullable → every order has **zero or one** salesperson
+  (optional). Six don't.
+
+When you join tomorrow, optional relationships are where rows go missing.
+
+### Self-referencing relationships
+
+A foreign key can point at **its own table**:
+
+```sql
+SELECT employee_id, first_name, manager_id
+FROM   employees
+ORDER  BY employee_id;
+```
+
+```
+ employee_id | first_name | manager_id
+-------------+------------+------------
+           1 | Sofia      |          ␀
+           2 | Marcus     |          1
+           3 | Aiko       |          1
+           4 | Priya      |          1
+           5 | Tom        |          2
+           6 | Lucia      |          2
+           7 | Omar       |          2
+           8 | Grace      |          3
+           9 | Ivan       |          3
+          10 | Chen       |          4
+          11 | Fatima     |          4
+          12 | Liam       |          2
+(12 rows)
+```
+
+`manager_id` → `employees.employee_id`. One manager has many reports; each
+employee has at most one manager. It's an ordinary 1:N relationship where both
+ends are the same table. The CEO's `NULL` means "no manager" — the root of the
+tree. `categories.parent_category_id` works the same way. Self-joins (Day 32)
+and recursive queries (Days 42–43) walk these trees.
+
+---
+
+## Part 5 — Reading an ER diagram
+
+An **entity–relationship (ER) diagram** draws tables as boxes and relationships
+as lines. The most common notation is **crow's foot**, which marks each line
+end with its cardinality:
+
+```
+  ──||──   exactly one           (mandatory, maximum one)
+  ──o|──   zero or one           (optional,  maximum one)
+  ──|<──   one or many           (mandatory, many)
+  ──o<──   zero or many          (optional,  many)
+```
+
+The symbol nearest a box describes **how many of that box** attach to one row
+at the other end. Our core:
+
+```
+ ┌───────────┐            ┌───────────┐            ┌─────────────┐
+ │ customers │ ||──────o< │  orders   │ ||──────|< │ order_items │
+ └───────────┘            └─────┬─────┘            └──────┬──────┘
+                                ||                        >o
+                                │                         │
+                                o<                        ||
+                          ┌─────┴─────┐            ┌──────┴──────┐
+                          │ payments  │            │  products   │
+                          └───────────┘            └─────────────┘
+```
+
+Read it aloud:
+
+- "A customer has **zero or many** orders; an order belongs to **exactly one**
+  customer." (4 customers have zero.)
+- "An order has **one or many** items; an item belongs to exactly one order."
+  (Every one of the 60 orders has at least one item — check it:
+  `SELECT count(DISTINCT order_id) FROM order_items;` → 60.)
+- "An order has **zero or many** payments." (Six orders have none; two have
+  two.)
+- "A product appears in **zero or many** items." (Three products never sold.)
+
+The full map is in `datasets/DATA_DICTIONARY.md`. From today on, keep it open
+while you write every join.
+
+---
+
+## Part 6 — Relational algebra: the theory under SQL
+
+SQL is built on a mathematical model — **relational algebra**, defined by
+E. F. Codd in 1970. A relation (table) is a set of tuples (rows), and a small
+number of operators take relations in and produce relations out. You don't
+write relational algebra at work; you're asked about it in interviews and
+exams, and it explains *why* SQL behaves as it does. Every operator has a SQL
+counterpart:
+
+| Operator | Symbol | Meaning | SQL | Day |
+|---|---|---|---|---|
+| Selection | σ (sigma) | keep the rows that satisfy a condition | `WHERE` | 7 |
+| Projection | π (pi) | keep some columns | `SELECT col, …` | 4 |
+| Rename | ρ (rho) | rename a relation or column | `AS` | 4 |
+| Cartesian product | × | every row of A paired with every row of B | `CROSS JOIN` | 32 |
+| Join | ⋈ (bowtie) | product, then selection on matching columns | `JOIN … ON` | 27 |
+| Union | ∪ | rows in A or B | `UNION` | 33 |
+| Difference | − | rows in A but not in B | `EXCEPT` | 33 |
+| Intersection | ∩ | rows in both | `INTERSECT` | 33 |
+
+The question "names of customers in Germany" in algebra is
+
+  π first_name, last_name ( σ country = 'Germany' ( customers ) )
+
+— read it inside out: select the German rows, then project two columns. In SQL:
+
+```sql
+SELECT first_name, last_name
+FROM   customers
+WHERE  country = 'Germany';
+```
+
+A join is defined as a product followed by a selection:
+A ⋈ B on a condition = σ condition (A × B). Keep that sentence; tomorrow you'll
+watch PostgreSQL do (in effect) exactly that.
+
+### Sets vs bags — where SQL departs from the theory
+
+In relational algebra a relation is a **set**: no duplicate rows, ever. So π
+country (customers) has **19** tuples — one per distinct country.
+
+```sql
+SELECT country FROM customers;             -- 24 rows
+SELECT DISTINCT country FROM customers;    -- 19 rows
+```
+
+SQL tables and results are **bags** (multisets): duplicates are kept unless you
+ask for `DISTINCT`. That was a deliberate engineering choice — removing
+duplicates means sorting or hashing every result, which costs time, and
+duplicates are often meaningful (two orders of 29.99 are two orders).
+
+🎯 **Interview:** *"Is SQL relationally complete / does it follow the relational
+model exactly?"* — It's relationally complete, but it deviates in two famous
+ways: **bag semantics** (duplicates allowed) and **`NULL`** with three-valued
+logic (Day 9), neither of which exists in Codd's original algebra. Mentioning
+both is a strong answer.
+
+---
+
+## Traps & Gotchas
+
+| # | Trap | Consequence | Habit |
+|---|---|---|---|
+| 1 | Assuming a column is a key because today's data has no duplicates | Duplicates arrive later; joins fan out | Keys are constraints — check `\d` |
+| 2 | Not knowing a relationship's cardinality before joining | Fan-out and double counting (Day 30) | Say "1:N" or "M:N" out loud first |
+| 3 | Forgetting optional relationships (`NULL` FKs) | Rows vanish from joins (Day 27) | Check `Nullable` on the FK column |
+| 4 | Forgetting the "zero" side of 1:N | Customers with no orders vanish from reports | Remember: 4 customers, 3 products, 6 orders have no children |
+| 5 | Identifying people by name | Two Tom Beckers | Use keys |
+| 6 | Assuming PostgreSQL indexed your foreign key | Slow joins, slow deletes at scale | Create FK indexes yourself (Day 74) |
+| 7 | Treating a junction table's key as just its surrogate id | Duplicate links allowed | Composite `UNIQUE` on the two FKs |
+| 8 | Confusing superkey and candidate key | Wrong answer in interviews | Candidate = *minimal* |
+| 9 | Thinking SQL results are sets | Unexpected duplicates | SQL is bags; `DISTINCT` makes a set |
+
+---
+
+## Interview angles
+
+- **Junior** — "What's a primary key? A foreign key?" → PK: unique, not null,
+  one per table, identifies a row (PostgreSQL also builds a unique index). FK:
+  values must match a key in the referenced table — referential integrity.
+- **Junior** — "Give an example of a many-to-many relationship and how you'd
+  store it." → Orders and products via `order_items`; a junction table with two
+  foreign keys and a composite unique key.
+- **Mid** — "Superkey vs candidate key vs primary key?" → Every candidate key is
+  a minimal superkey; the primary key is the chosen candidate key; the rest are
+  alternate keys.
+- **Mid** — "Natural or surrogate key?" → Surrogate primary key plus a `UNIQUE`
+  constraint on the natural key is the common, defensible answer; say why
+  natural keys change (emails, even national ID formats).
+- **Mid** — "Can a foreign key column be NULL?" → Yes, unless declared
+  `NOT NULL`; it means "not linked", and such rows fall out of inner joins.
+- **Senior** — "Does PostgreSQL index foreign keys?" → No, only the referenced
+  side (via its PK/unique index). Unindexed FKs make joins slow and make
+  `DELETE` on the parent scan the child table, which at scale means long locks.
+  InnoDB auto-creates FK indexes; PostgreSQL leaves the choice to you.
+- **Senior** — "How does SQL differ from the relational model?" → Bag semantics
+  and `NULL`/three-valued logic; also ordered results via `ORDER BY`, which
+  sets don't have.
+
+### 🏢 Reported in real interviews
+
+- **Microsoft** (reported, conceptual) — *"What are the requirements for a
+  primary key?"* Unique, not null, one per table, stable (shouldn't change),
+  ideally minimal and small. Add the PostgreSQL detail: it creates a unique
+  B-tree index automatically.
+- **Google, Apple, Netflix** (all reported) — *"In database design, what do
+  foreign keys do?"* They enforce referential integrity: a child row can't
+  point at a parent that doesn't exist, and (with `ON DELETE` rules, Day 57) the
+  database decides what happens to children when a parent is deleted. Strong
+  answers add the cost: every insert into the child checks the parent, and
+  deletes on the parent check the children — which is why that FK column needs
+  an index.
+- **Uber, Netflix** (reported) — *"Explain normalization using primary and
+  foreign keys."* Part 1 of today is the short version: store each fact once,
+  link by keys, avoid update/insert/delete anomalies. Day 63 is the long
+  version.
+
+
+### 📖 Terms used above that you haven't learned yet
+
+The answers above mention a few ideas from later in the program. You only
+need to *recognise* them today (RULES.md → R18): what each is, and where it
+lives. Run the **▶ See it now** commands — seeing beats reading.
+
+| Term | What it means | ▶ See it now | Taught on |
+|---|---|---|---|
+| index (B-tree) | A lookup structure — like the index at the back of a book — that lets PostgreSQL find rows without reading the whole table. B-tree is the default kind: a sorted tree of values. | `\d products` — the `Indexes:` section lists `products_pkey … btree (product_id)`, an index PostgreSQL built automatically for the primary key. | Day 74 |
+| lock | A marker a session places on a row or table so that others can't change it at the same moment. | — | Day 86 |
+| join | Combining rows from two tables that are related by a key — e.g. each order with its customer's name. | —  (Day 26 explains the keys that joins follow; you can already see them at the bottom of `\d orders`.) | Day 27 |
+| constraint | A rule the database enforces on the data, rejecting any row that breaks it (`NOT NULL`, `UNIQUE`, `CHECK`, keys). | `\d customers` — see `Check constraints:` and the `UNIQUE CONSTRAINT` on `email` under `Indexes:`. | Day 55 |
+| normalization | Designing tables so each fact is stored once, avoiding contradictions when data changes. | — | Day 63 |
+| DML (`INSERT` / `UPDATE` / `DELETE`) | The statements that add, change and remove rows. | — | Day 59 |
+| InnoDB | MySQL's default storage engine — mentioned for comparison; not part of PostgreSQL. | — | — |
+
+---
+
+## Practice
+
+> **Available:** everything from Days 1–25, `\d`, and the
+> `information_schema` / `pg_indexes` views as single-table queries.
+>
+> **Not available:** joins, subqueries, set operations. When a question needs
+> two tables, answer it with two separate queries and carry the value across
+> by hand, exactly as in Part 1.
+
+### Section A — Drill (new concept only)
+
+1. Using `\d`, write down the primary key of every one of the nine tables.
+2. Using `\d`, list every foreign key in `order_items`, `payments` and
+   `reviews`, with the table and column each points to.
+3. Which tables reference `products`? (Use the `Referenced by:` block.)
+4. Which tables reference `customers`?
+5. Which two tables reference themselves? Name the column in each.
+6. List every `UNIQUE` constraint in the database, and say for each whether it
+   is an alternate key or a junction table's composite key.
+7. For `customers`, name one superkey that is **not** a candidate key, and both
+   candidate keys.
+8. Is `(order_id, product_id)` a candidate key of `order_items`? Is
+   `order_item_id`? Which is the primary key?
+9. Classify each relationship as 1:1, 1:N or M:N, and optional or mandatory on
+   each side: customer–order; order–payment; order–product;
+   employee–employee (manager); supplier–product; customer–product (via
+   reviews).
+10. How many distinct products have been reviewed, and by how many distinct
+    customers?
+11. How many distinct suppliers supply at least one product?
+12. How many distinct categories contain at least one product?
+13. How many distinct salespeople appear on orders?
+14. The three customers who've written the most reviews.
+15. Per manager: how many direct reports, most first.
+16. Per parent category: how many child categories.
+17. Prove with a query that no employee email is duplicated. What does your
+    query **not** prove?
+18. Show that no category name is duplicated.
+19. Is `supplier_name` enforced unique? Check with `\d` *and* with a query, and
+    explain why the two answers are different kinds of evidence.
+20. Does any order have two payments by the same method? Which, and why?
+21. Could `(order_id, paid_at)` be a candidate key of `payments`? What does the
+    data say, and what would you need to know to be sure?
+22. Which supplier makes product 21? Answer with two queries.
+23. Name the products in order 30. Answer with two queries.
+24. Who is employee 9's manager's manager? Answer with queries.
+25. Write the relational-algebra expression for "product names priced over 500",
+    then the SQL.
+
+### Section B — Combination (with Days 01–25)
+
+26. Customers who've written three or more reviews, with their review count and
+    number of distinct products reviewed. Why are the two numbers always equal?
+27. The order with the most lines, with its line count and distinct product
+    count.
+28. In one row: payment rows, distinct orders with a payment, and the
+    difference. What does the difference represent?
+29. In one row: how many employees have no manager, and how many distinct
+    managers there are.
+30. The same two numbers for `categories`.
+31. Per supplier: product count and the product ids as a list, with the `NULL`
+    supplier last.
+32. Customers served by more than one salesperson, with their order count and
+    salesperson count.
+33. Does any product appear on more lines than it has distinct orders? What
+    would it mean if one did?
+34. Per salesperson: how many distinct customers they've served.
+35. Classify employees as `top`, `reports to CEO` or `second level or below`
+    using only `manager_id`, with a count per level.
+36. Average lines per order (2 dp), from `order_items` alone.
+37. Average orders per **ordering** customer and per customer overall (2 dp).
+    Why does the second need a number you had to look up?
+38. How many distinct customers have written a review?
+39. Shipping countries that more than one distinct customer has shipped to.
+40. The direct reports of employee 2.
+41. The child categories of category 2 (Computers).
+42. How many products sit directly in category 3 or category 10?
+43. Every product in the Electronics tree (categories 1, 2, 3, 4, 10). Why did
+    you have to type the list of ids yourself?
+44. Draw (in text) a crow's-foot ER diagram for `products`, `categories`,
+    `suppliers` and `reviews`.
+45. Translate to relational algebra: "the distinct countries of active
+    customers". Then write the SQL, and explain why the SQL needs a keyword the
+    algebra doesn't.
+
+### Section C — Recall (Days 11, 19, 23, 25)
+
+46. (Day 24) Mean price (2 dp) and product count per category, with a total
+    row last.
+47. (Day 23) Per department: first names ordered by salary, highest first.
+48. (Days 19, 22) Per order status: how many orders had free shipping, and the
+    total, most orders first.
+49. (Days 10, 11) German and French customers whose surname starts with A–M,
+    by surname.
+50. (Day 21) Captured-payment methods used at least five times, with mean
+    amount (2 dp), highest mean first.
+51. (Day 11) Products with "Laptop" in the name, most expensive first.
+52. (Days 15, 20) Reviews per year of `created_at`, with the mean rating
+    (2 dp).
+
+### Section D — Challenge
+
+53. The business wants **wishlists**: a customer can save many products, and a
+    product can be on many wishlists, with the date each was added. Describe the
+    table(s) you'd add: columns, primary key, foreign keys, and any unique
+    constraint. What is the relationship's cardinality?
+54. Every customer should now get exactly one **loyalty account** with a points
+    balance. Describe how you'd model it as a 1:1 relationship and name the one
+    constraint that makes it 1:1 rather than 1:N.
+55. Without any join, determine how many orders have **no payment** and how many
+    products have **never been ordered**. Show the queries and the arithmetic,
+    and explain what you still can't find out (and which day fixes it).
+56. `(customer_id, order_date)` has no duplicates in `orders` today. Argue for and
+    against making it a unique constraint.
+57. Write relational algebra for "the names of products that have at least one
+    review". You may use ⋈ and π. Then say which future day lets you write the
+    SQL.
+
+---
+
+## Solutions
+
+### Section A
+
+**1.** `categories.category_id`, `suppliers.supplier_id`, `products.product_id`,
+`customers.customer_id`, `employees.employee_id`, `orders.order_id`,
+`order_items.order_item_id`, `payments.payment_id`, `reviews.review_id`. Each
+shows as `"<table>_pkey" PRIMARY KEY, btree (<column>)`.
+
+**2.**
+- `order_items.order_id` → `orders.order_id`; `order_items.product_id` →
+  `products.product_id`.
+- `payments.order_id` → `orders.order_id`.
+- `reviews.product_id` → `products.product_id`; `reviews.customer_id` →
+  `customers.customer_id`.
+
+**3.** `order_items` and `reviews`.
+
+**4.** `orders` and `reviews`.
+
+**5.** `employees.manager_id` → `employees.employee_id`;
+`categories.parent_category_id` → `categories.category_id`.
+
+**6.** From the `information_schema` query in Part 2:
+- Alternate keys: `categories.category_name`, `customers.email`,
+  `employees.email`.
+- Junction-table composite keys: `order_items (order_id, product_id)`,
+  `reviews (product_id, customer_id)`.
+
+**7.** A non-minimal superkey: `(customer_id, email)` (or `(customer_id,
+anything)`). Candidate keys: `(customer_id)` and `(email)` — both unique and not
+null, and each is a single column so it can't be made smaller.
+
+**8.** Yes — it's unique (enforced by constraint) and both columns are `NOT NULL`,
+and neither column alone is unique. `order_item_id` is also a candidate key.
+The primary key is `order_item_id`, a surrogate; `(order_id, product_id)` is an
+alternate key. (Many designs would make the composite the primary key and
+drop `order_item_id` — both are defensible.)
+
+**9.**
+| Relationship | Cardinality | Optional/mandatory |
+|---|---|---|
+| customer–order | 1:N | an order must have a customer; a customer may have zero orders |
+| order–payment | 1:N | a payment must have an order; an order may have zero payments |
+| order–product | M:N via `order_items` | an item must have both; an order has ≥1 item in this data (not enforced); a product may have zero |
+| manager–employee | 1:N, self-referencing | an employee may have no manager (the CEO) |
+| supplier–product | 1:N | a product may have no supplier (product 25) |
+| customer–product via reviews | M:N | both sides may have zero |
+
+**10.**
+```sql
+SELECT count(DISTINCT product_id)  AS reviewed,
+       count(DISTINCT customer_id) AS reviewers
+FROM   reviews;
+```
+→ `17 | 16`.
+
+**11.** `SELECT count(DISTINCT supplier_id) FROM products;` → 6.
+`count(DISTINCT …)` skips the `NULL` supplier (Day 19).
+
+**12.** `SELECT count(DISTINCT category_id) FROM products;` → 7. There are 10
+categories, but 2, 5 and 8 are parent categories with no products directly in
+them.
+
+**13.** `SELECT count(DISTINCT employee_id) FROM orders;` → 4 (employees 5, 6,
+7 and 12).
+
+**14.**
+```sql
+SELECT customer_id, count(*)
+FROM   reviews
+GROUP  BY customer_id
+ORDER  BY 2 DESC, 1
+LIMIT  3;
+```
+→ customers 3 (5), 1 (4), 6 (3). Several others also have 3; the tie-breaker
+picks 6.
+
+**15.**
+```sql
+SELECT manager_id, count(*) AS reports
+FROM   employees
+WHERE  manager_id IS NOT NULL
+GROUP  BY manager_id
+ORDER  BY reports DESC, manager_id;
+```
+→ 2 (4), 1 (3), 3 (2), 4 (2). Without the `WHERE`, the CEO appears as a `NULL`
+"manager" with 1 report.
+
+**16.**
+```sql
+SELECT parent_category_id, count(*)
+FROM   categories
+WHERE  parent_category_id IS NOT NULL
+GROUP  BY 1
+ORDER  BY 1;
+```
+→ 1 (2), 2 (2), 5 (2), 8 (1).
+
+**17.**
+```sql
+SELECT email, count(*)
+FROM   employees
+GROUP  BY email
+HAVING count(*) > 1;
+```
+→ 0 rows. It proves there are no duplicates **now**. It doesn't prove
+duplicates can't happen — the `UNIQUE` constraint shown by `\d employees`
+does that.
+
+**18.**
+```sql
+SELECT category_name, count(*)
+FROM   categories
+GROUP  BY category_name
+HAVING count(*) > 1;
+```
+→ 0 rows (and the `categories_category_name_key` constraint guarantees it).
+
+**19.** `\d suppliers` shows only `suppliers_pkey` — **no** unique constraint on
+`supplier_name`. The query
+```sql
+SELECT supplier_name, count(*) FROM suppliers GROUP BY supplier_name HAVING count(*) > 1;
+```
+returns 0 rows. The query is an **observation** about today; `\d` shows the
+**rule** (or its absence). Two suppliers with the same name could be inserted
+tomorrow.
+
+**20.**
+```sql
+SELECT order_id, method, count(*)
+FROM   payments
+GROUP  BY order_id, method
+HAVING count(*) > 1;
+```
+→ orders 8 and 23, both card. Each was paid and later refunded — one
+`captured` row and one `refunded` row.
+
+**21.**
+```sql
+SELECT order_id, paid_at, count(*)
+FROM   payments
+GROUP  BY order_id, paid_at
+HAVING count(*) > 1;
+```
+→ 0 rows, so the data doesn't contradict it. But you'd need to know the
+**business rule**: can two payments for one order ever land in the same
+microsecond — say, a split payment across two cards? If yes, it's not a key.
+Data can only rule a key out.
+
+**22.**
+```sql
+SELECT product_id, product_name, supplier_id FROM products WHERE product_id = 21;
+-- supplier_id = 1
+SELECT supplier_name, country FROM suppliers WHERE supplier_id = 1;
+```
+→ TechSource Global, Germany.
+
+**23.**
+```sql
+SELECT order_id, product_id FROM order_items WHERE order_id = 30 ORDER BY product_id;
+-- products 7, 8, 9, 10
+SELECT product_id, product_name FROM products WHERE product_id IN (7, 8, 9, 10) ORDER BY product_id;
+```
+→ Wireless Mouse, Mechanical Keyboard, USB-C Hub, Laptop Stand.
+
+**24.**
+```sql
+SELECT manager_id FROM employees WHERE employee_id = 9;   -- 3
+SELECT manager_id FROM employees WHERE employee_id = 3;   -- 1
+SELECT first_name, last_name FROM employees WHERE employee_id = 1;
+```
+→ Sofia Lindqvist. Three lookups for two levels; imagine eight levels. Days 32
+and 42 make this one query.
+
+**25.** π product_name ( σ price > 500 ( products ) )
+```sql
+SELECT product_name
+FROM   products
+WHERE  price > 500;
+```
+
+### Section B
+
+**26.**
+```sql
+SELECT customer_id, count(*) AS reviews, count(DISTINCT product_id) AS products
+FROM   reviews
+GROUP  BY customer_id
+HAVING count(*) >= 3
+ORDER  BY reviews DESC, customer_id;
+```
+→ 7 customers. The two columns are always equal because
+`UNIQUE (product_id, customer_id)` forbids a customer reviewing the same
+product twice.
+
+**27.**
+```sql
+SELECT order_id, count(*) AS lines, count(DISTINCT product_id) AS products
+FROM   order_items
+GROUP  BY order_id
+ORDER  BY lines DESC
+LIMIT  1;
+```
+→ order 30 (`4 | 4`) — though order 38 also has 4 lines; without a tie-breaker
+either may appear. Add `, order_id` to the `ORDER BY` to make it deterministic.
+
+**28.**
+```sql
+SELECT count(*)                            AS payments,
+       count(DISTINCT order_id)            AS orders_paid,
+       count(*) - count(DISTINCT order_id) AS extra_rows
+FROM   payments;
+```
+→ `56 | 54 | 2`. The 2 extra rows are the second payment rows of orders 8 and
+23 (the refunds). This is a fan-out preview: if you combined orders with
+payments, those two orders would appear twice.
+
+**29.**
+```sql
+SELECT count(*) FILTER (WHERE manager_id IS NULL) AS roots,
+       count(DISTINCT manager_id)                 AS managers
+FROM   employees;
+```
+→ `1 | 4`.
+
+**30.** The same query on `categories`/`parent_category_id` → `3 | 4`. Three
+trees (Electronics, Home & Living, Books); four categories have children.
+
+**31.**
+```sql
+SELECT supplier_id, count(*), string_agg(product_id::text, ',' ORDER BY product_id)
+FROM   products
+GROUP  BY supplier_id
+ORDER  BY supplier_id NULLS LAST;
+```
+→ 7 rows ending `␀ | 1 | 25`.
+
+**32.**
+```sql
+SELECT customer_id, count(*) AS orders, count(DISTINCT employee_id) AS salespeople
+FROM   orders
+GROUP  BY customer_id
+HAVING count(DISTINCT employee_id) > 1
+ORDER  BY customer_id;
+```
+→ customers 3, 14, 16 (2 each) and 20 (3). Self-service orders (`NULL`) don't
+count as a salesperson.
+
+**33.**
+```sql
+SELECT product_id, count(DISTINCT order_id) AS orders, count(*) AS lines
+FROM   order_items
+GROUP  BY product_id
+HAVING count(*) <> count(DISTINCT order_id);
+```
+→ 0 rows. A product appearing on more lines than orders would mean it appears
+twice in one order — exactly what `UNIQUE (order_id, product_id)` forbids.
+
+**34.**
+```sql
+SELECT employee_id, count(DISTINCT customer_id)
+FROM   orders
+WHERE  employee_id IS NOT NULL
+GROUP  BY employee_id
+ORDER  BY 1;
+```
+→ 5 (5), 6 (7), 7 (5), 12 (6).
+
+**35.**
+```sql
+SELECT CASE WHEN manager_id IS NULL THEN 'top'
+            WHEN manager_id = 1     THEN 'reports to CEO'
+            ELSE 'second level or below'
+       END      AS level,
+       count(*)
+FROM   employees
+GROUP  BY 1
+ORDER  BY 2;
+```
+→ top 1, reports to CEO 3, second level or below 8. This only works because the
+CEO's id is hard-coded as 1; a real hierarchy query is Day 42.
+
+**36.**
+```sql
+SELECT count(*)                                          AS lines,
+       count(DISTINCT order_id)                          AS orders,
+       round(count(*)::numeric / count(DISTINCT order_id), 2) AS avg_lines_per_order
+FROM   order_items;
+```
+→ `105 | 60 | 1.75`. The `::numeric` avoids integer division (105 / 60 = 1).
+
+**37.**
+```sql
+SELECT round(count(*)::numeric / count(DISTINCT customer_id), 2) AS orders_per_ordering_customer,
+       round(count(*)::numeric / 24, 2)                          AS orders_per_customer
+FROM   orders;
+```
+→ `3.00 | 2.50`. The second needs the total customer count (24), which lives in
+another table — so you hard-coded it. Two numbers, two different denominators,
+two different stories; always say which one you're reporting.
+
+**38.** `SELECT count(DISTINCT customer_id) FROM reviews;` → 16.
+
+**39.**
+```sql
+SELECT shipping_country, count(DISTINCT customer_id)
+FROM   orders
+GROUP  BY 1
+HAVING count(DISTINCT customer_id) > 1;
+```
+→ France (2), Germany (3).
+
+**40.**
+```sql
+SELECT employee_id, first_name, last_name, manager_id
+FROM   employees
+WHERE  manager_id = 2
+ORDER  BY employee_id;
+```
+→ Tom, Lucia, Omar, Liam.
+
+**41.** `SELECT category_name FROM categories WHERE parent_category_id = 2 ORDER BY category_id;`
+→ Laptops, Accessories.
+
+**42.** `SELECT count(*) FROM products WHERE category_id IN (3, 10);` → 8.
+
+**43.**
+```sql
+SELECT product_id, product_name, category_id
+FROM   products
+WHERE  category_id IN (1, 2, 3, 4, 10)
+ORDER  BY category_id, product_id;
+```
+→ 15 rows. You typed the ids because finding "every category under
+Electronics, at any depth" requires walking the tree — a recursive query
+(Day 42). If someone adds a new sub-category tomorrow, your hard-coded list is
+silently wrong.
+
+**44.** One reasonable drawing:
+```
+ ┌────────────┐            ┌──────────┐            ┌───────────┐
+ │ categories │ ||──────o< │ products │ >o──────o| │ suppliers │
+ └─────┬──────┘            └────┬─────┘            └───────────┘
+   o|  │  (parent)              ||
+       │                        │
+   o<  │                        o<
+ (self-reference)          ┌────┴────┐
+                           │ reviews │
+                           └─────────┘
+```
+A category has zero or many products; a product has one category
+(`category_id` is nullable in the schema but set on every row). A supplier has
+zero or many products; a product has zero or one supplier. A product has zero or
+many reviews. A category has zero or one parent and zero or many children.
+
+**45.** π country ( σ is_active = true ( customers ) ). In SQL:
+```sql
+SELECT DISTINCT country
+FROM   customers
+WHERE  is_active;
+```
+→ 17 rows. Projection in the algebra removes duplicates automatically because
+relations are sets; SQL keeps duplicates (bags) unless you say `DISTINCT`.
+
+### Section C
+
+**46.**
+```sql
+SELECT category_id, round(avg(price), 2), count(*)
+FROM   products
+GROUP  BY ROLLUP (category_id)
+ORDER  BY GROUPING(category_id), category_id;
+```
+→ 8 rows; total `325.22 | 25`.
+
+**47.**
+```sql
+SELECT department, string_agg(first_name, ', ' ORDER BY salary DESC) AS by_salary
+FROM   employees
+GROUP  BY department
+ORDER  BY department;
+```
+→ Sales: `Marcus, Tom, Lucia, Omar, Liam`.
+
+**48.**
+```sql
+SELECT status,
+       count(*) FILTER (WHERE shipping_cost = 0) AS free,
+       count(*)                                  AS total
+FROM   orders
+GROUP  BY status
+ORDER  BY total DESC, status;
+```
+→ delivered `9 | 47`, then cancelled, pending, shipped (3 each), paid,
+returned.
+
+**49.**
+```sql
+SELECT first_name, last_name
+FROM   customers
+WHERE  last_name ~ '^[A-M]'
+  AND  country IN ('Germany', 'France')
+ORDER  BY last_name;
+```
+→ Becker, Dubois, Martin, Meyer, Muller. (Schmidt is excluded.) `LIKE` can't
+express a range of first letters; the regex can (Day 11). The data uses the C
+collation, so the range is plain byte order — lowercase names would sort
+differently (Day 66).
+
+**50.**
+```sql
+SELECT method, round(avg(amount), 2), count(*)
+FROM   payments
+WHERE  status = 'captured'
+GROUP  BY method
+HAVING count(*) >= 5
+ORDER  BY 2 DESC;
+```
+→ bank_transfer 862.70, card 739.52, paypal 329.71.
+
+**51.**
+```sql
+SELECT product_name
+FROM   products
+WHERE  product_name LIKE '%Laptop%'
+ORDER  BY price DESC;
+```
+→ Laptop Pro 14, Laptop Air 13, Budget Laptop 15, Laptop Stand. Note the
+stand: "contains Laptop" isn't "is a laptop". Category (3) is the reliable test.
+
+**52.**
+```sql
+SELECT EXTRACT(YEAR FROM created_at)::int AS yr, count(*), round(avg(rating), 2)
+FROM   reviews
+GROUP  BY 1
+ORDER  BY 1;
+```
+→ one row: `2024 | 36 | 4.11`.
+
+### Section D
+
+**53.** A junction table:
+```
+wishlist_items
+  customer_id  → customers.customer_id   NOT NULL
+  product_id   → products.product_id     NOT NULL
+  added_at     timestamptz               NOT NULL
+  PRIMARY KEY (customer_id, product_id)  -- or a surrogate id + UNIQUE on the pair
+```
+Customers ↔ products is M:N; the junction table turns it into two 1:N
+relationships. `added_at` belongs to the link, not to either side. The composite
+key stops a product being wishlisted twice by the same customer. (Writing the
+actual `CREATE TABLE` is Day 53.)
+
+**54.** A `loyalty_accounts` table whose foreign key `customer_id` →
+`customers.customer_id` is also **unique** (commonly, it *is* the primary key
+of `loyalty_accounts`). The uniqueness is what makes it 1:1: without it, a
+customer could have many accounts (1:N). If "every customer must have one"
+is a hard rule, that's harder to enforce in SQL than it sounds — the account has
+to exist the moment the customer does. Day 57's deferrable constraints and Day
+94's triggers are the tools.
+
+**55.**
+```sql
+SELECT count(*) FROM orders;                           -- 60
+SELECT count(DISTINCT order_id) FROM payments;         -- 54
+SELECT count(*) FROM products;                         -- 25
+SELECT count(DISTINCT product_id) FROM order_items;    -- 22
+```
+→ 60 − 54 = **6** orders with no payment; 25 − 22 = **3** products never ordered.
+This works only because every `payments.order_id` must exist in `orders` (the
+foreign key guarantees it) — otherwise a payment for a non-existent order could
+inflate the second count. What you **can't** get is *which* six and *which*
+three: listing rows by their absence from another table is the anti-join, Day 29.
+
+**56.** **For:** it would catch a real bug — a double-submitted checkout creating
+two identical orders a second apart. **Against:** a customer can legitimately
+place two orders on the same day (buy something, then remember something else);
+the rule would reject a real order. `order_date` is a `date`, so "same day" is
+too coarse to be a natural key. The right tool for the double-submit problem is
+an **idempotency key** (Day 87), not a uniqueness rule on business data.
+
+**57.** π product_name ( products ⋈ reviews ), joining on
+`products.product_id = reviews.product_id`. Because relational algebra uses set
+semantics, a product with several reviews appears once. In SQL you'll write it
+on Day 27 with `JOIN` (plus `DISTINCT`, because SQL keeps duplicates), and on
+Day 38 with `EXISTS`, which avoids the duplicates altogether.
+
+---
+
+## Day 26 Checklist
+
+- [ ] I can explain why data is split into tables, using the four anomalies
+- [ ] **I can define superkey, candidate key, primary key, alternate key**
+- [ ] I know a primary key is unique + not null, one per table, and gets an index
+- [ ] I can read every key, foreign key and reference from `\d`
+- [ ] I know a key is a rule (constraint), not something a query can prove
+- [ ] I can argue natural vs surrogate keys
+- [ ] **I can classify any relationship as 1:1, 1:N or M:N, optional or mandatory**
+- [ ] I know a many-to-many relationship needs a junction table
+- [ ] I know the FK lives on the "many" side
+- [ ] I remember: 4 customers, 3 products and 6 orders have no children
+- [ ] **I know PostgreSQL doesn't index foreign-key columns automatically**
+- [ ] I can read a crow's-foot ER diagram
+- [ ] I can map σ, π, ρ, ×, ⋈, ∪, −, ∩ to SQL
+- [ ] I can explain bag vs set semantics
+
+---
+
+## What's next
+
+**Day 27 — `INNER JOIN`.** Part 1's two-query lookup becomes one query. You'll
+combine `orders` with `customers` to print a name on every order, learn table
+aliases, and — most importantly — learn to predict how many rows a join returns
+before you run it. You'll also watch product 25 and the six self-service orders
+quietly disappear from your results, and understand exactly why.

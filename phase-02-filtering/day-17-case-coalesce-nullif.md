@@ -452,12 +452,8 @@ ORDER  BY missing_fields DESC, last_name;
 
 A data-quality report in five lines. The same trick with `CASE` is the
 foundation of **conditional aggregation**, which is Day 22 and one of the most
-powerful reporting techniques in SQL:
-
-```sql
--- a preview of Day 22
-SUM(CASE WHEN status = 'delivered' THEN 1 ELSE 0 END)
-```
+powerful reporting techniques in SQL: adding up a `CASE` that yields 1 for the rows you care about and 0 for the
+rest counts them, all in one pass.
 
 ---
 
@@ -530,6 +526,20 @@ versus `SELECT`, has been the spine of Phase 2.
   branches, which is why it is a valid guard against errors; but constant
   sub-expressions can still be folded during planning, so don't rely on it to
   suppress an error in a constant expression.
+
+
+### 📖 Terms used above that you haven't learned yet
+
+The answers above mention a few ideas from later in the program. You only
+need to *recognise* them today (RULES.md → R18): what each is, and where it
+lives. Run the **▶ See it now** commands — seeing beats reading.
+
+| Term | What it means | ▶ See it now | Taught on |
+|---|---|---|---|
+| index (B-tree) | A lookup structure — like the index at the back of a book — that lets PostgreSQL find rows without reading the whole table. B-tree is the default kind: a sorted tree of values. | `\d products` — the `Indexes:` section lists `products_pkey … btree (product_id)`, an index PostgreSQL built automatically for the primary key. | Day 74 |
+| join | Combining rows from two tables that are related by a key — e.g. each order with its customer's name. | —  (Day 26 explains the keys that joins follow; you can already see them at the bottom of `\d orders`.) | Day 27 |
+| aggregate | A function that turns many rows into one value — `count`, `sum`, `avg`, `min`, `max`. | `SELECT count(*) FROM orders;` → 60 — one number from 60 rows. | Day 19 |
+| primary / foreign key | A primary key uniquely identifies each row; a foreign key is a column that must match a primary key in another table. | `\d orders` — `PRIMARY KEY` under `Indexes:`, and the `Foreign-key constraints:` section. | Day 26 |
 
 ---
 
@@ -1106,20 +1116,10 @@ statuses*, not logic. Putting them in a `CASE` means:
 - there is nothing preventing a typo'd status from being inserted;
 - the UI colour is presentation concern leaking into the data layer.
 
-**What I would build:**
-
-```sql
-CREATE TABLE order_statuses (
-    status       text PRIMARY KEY,
-    label        text NOT NULL,
-    sort_order   int  NOT NULL,
-    colour       text
-);
-
-ALTER TABLE orders
-    ADD CONSTRAINT orders_status_fkey
-    FOREIGN KEY (status) REFERENCES order_statuses (status);
-```
+**What I would build:** a small lookup table, `order_statuses`, with one row
+per status and the columns `status` (the key), `label`, `sort_order` and
+`colour` — and a rule on `orders.status` saying every value must exist in that
+table (a *foreign key*, Day 26).
 
 Then every query joins to `order_statuses` and orders by `sort_order`. Adding a
 status is an `INSERT`, not a deploy. The foreign key makes an invalid status

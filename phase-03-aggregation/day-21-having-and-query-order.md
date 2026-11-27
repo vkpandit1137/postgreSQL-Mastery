@@ -254,12 +254,12 @@ exist. ✅ Explained.
 **Why can't `HAVING` use a `SELECT` alias?**
 
 ```sql
-SELECT customer_id, count(*) AS orders FROM orders
-GROUP BY customer_id HAVING orders > 3;
+SELECT customer_id, count(*) AS order_count FROM orders
+GROUP BY customer_id HAVING order_count > 3;
 ```
 
 ```
-ERROR:  column "orders" does not exist
+ERROR:  column "order_count" does not exist
 ```
 
 `HAVING` is step 4; aliases arrive at step 5. Repeat the aggregate instead:
@@ -540,6 +540,54 @@ follow-up — "now delete all but one of each" — needs `ROW_NUMBER()` (Day 47)
   `GROUP BY` is hashing or sorting and whether it spills (`work_mem`); whether
   the group count is enormous (high-cardinality key); whether a pre-aggregated
   rollup or materialized view is the real answer. Days 77, 78, 90, 98.
+
+
+### 🏢 Reported in real interviews
+
+- **Meta, Microsoft** (reported, both as a verbal question) — *"What's the
+  difference between `WHERE` and `HAVING`?"* Answer with the processing order,
+  not just "`HAVING` is for aggregates": `WHERE` filters rows at step 2, before
+  groups exist; `HAVING` filters groups at step 4.
+- **Meta** — *"Average post hiatus": for each user who posted at least twice in
+  a given year, the number of days between their first and last post that
+  year.* Recast on `shopdb`, orders in 2024:
+  ```sql
+  SELECT customer_id,
+         max(order_date) - min(order_date) AS days_between
+  FROM   orders
+  WHERE  order_date >= '2024-01-01' AND order_date < '2025-01-01'
+  GROUP  BY customer_id
+  HAVING count(*) >= 2
+  ORDER  BY days_between DESC, customer_id;          -- 15 rows, top: 328
+  ```
+  The traps they watch for: filtering the year in `WHERE` (rows) but the
+  "at least twice" in `HAVING` (groups), and using `date - date` → integer
+  days (Day 15) rather than an `interval`.
+- **Microsoft** — *"Power users: customers with more than N purchases in a single
+  month."* Recast: salespeople with two or more orders in the same month:
+  ```sql
+  SELECT employee_id,
+         date_trunc('month', order_date)::date AS month,
+         count(*)                              AS orders
+  FROM   orders
+  WHERE  employee_id IS NOT NULL
+  GROUP  BY 1, 2
+  HAVING count(*) >= 2
+  ORDER  BY 1, 2;                                     -- 8 rows
+  ```
+
+
+### 📖 Terms used above that you haven't learned yet
+
+The answers above mention a few ideas from later in the program. You only
+need to *recognise* them today (RULES.md → R18): what each is, and where it
+lives. Run the **▶ See it now** commands — seeing beats reading.
+
+| Term | What it means | ▶ See it now | Taught on |
+|---|---|---|---|
+| planner / query plan | The part of PostgreSQL that decides *how* to run a query (which table to read first, whether to use an index, how to sort). Its decision is the **plan**; `Seq Scan`, `Sort`, `HashAggregate`, `Nested Loop` are steps in a plan. | 👀 Peek: `EXPLAIN SELECT * FROM products ORDER BY price LIMIT 5;` → a small tree `Limit → Sort → Seq Scan on products`. Read it bottom-up: read the whole table, sort it, keep 5. | Day 75 |
+| view / materialized view | A saved query you can select from like a table; a *materialized* view also stores its result. | — | Day 89 |
+| partitioning | Splitting one large table into smaller pieces (e.g. one per month) that PostgreSQL treats as one. | — | Day 102 |
 
 ---
 
@@ -826,18 +874,26 @@ you which one they mean.
 
 **62.**
 ```
-ERROR:  column "orders" does not exist
+ERROR:  operator does not exist: orders > integer
+HINT:  No operator matches the given name and argument types. You might need to add explicit type casts.
 ```
-`HAVING` is step 4 in the logical order; `SELECT` aliases are created at step 5.
-The name `orders` does not exist yet when `HAVING` is evaluated. Fix by
-repeating the aggregate:
+Not the error you expected — and that is the lesson. `HAVING` is step 4 in the
+logical order; `SELECT` aliases are created at step 5, so the alias `orders`
+does not exist yet. But the name `orders` **does** mean something at step 4: it
+is the table in `FROM`. 🐘 In PostgreSQL, a bare table name used as a value means
+"the whole row of that table, as one composite value". So `orders > 3` asks
+"is this entire row greater than the number 3?", and there is no `>` operator
+for that comparison.
+
+Rename the alias to `order_count` and you get the message Part 3 showed:
+`column "order_count" does not exist`. Either way, the fix is to repeat the
+aggregate:
 ```sql
 SELECT customer_id, count(*) AS orders FROM orders
 GROUP BY customer_id HAVING count(*) > 3;
 ```
-(Note the confusing collision: the alias `orders` and the table `orders` share a
-name. PostgreSQL resolves `orders` in `HAVING` as neither — it looks for a
-column and fails.)
+Two takeaways: never give an alias the same name as a table, and when an error
+message makes no sense, ask what *else* that name could refer to.
 
 **63.**
 ```
@@ -907,20 +963,11 @@ HAVING sum(quantity * unit_price * (1 - discount_pct)) > 1000
 ORDER  BY total DESC;
 ```
 The sum expression appears **twice** — once in `SELECT` for display, once in
-`HAVING` for filtering — because `HAVING` cannot see the alias. On Day 41 a CTE
-lets you compute it once, name it, and then filter and display the name:
-```sql
-WITH totals AS (
-    SELECT order_id, count(*) AS items,
-           sum(quantity * unit_price * (1 - discount_pct)) AS total
-    FROM order_items GROUP BY order_id
-)
-SELECT order_id, items, round(total, 2) FROM totals
-WHERE total > 1000 AND items > 1 ORDER BY total DESC;
-```
-Note that in the CTE version the filter is a plain `WHERE`, because by then
-`total` is just a column of a finished result. That's the real reason CTEs feel
-like a relief.
+`HAVING` for filtering — because `HAVING` cannot see the alias. On Day 41 a
+**CTE** lets you compute the grouped result once, give it a name, and then
+filter it with a plain `WHERE` on the `total` column — because by then `total`
+is just a column of a finished result. That's the real reason CTEs feel like a
+relief; for now, repeating the expression is correct.
 
 **68.**
 ```sql
@@ -929,15 +976,15 @@ FROM   products
 HAVING count(*) <> 25;
 ```
 Returns **0 rows** when the data is correct — which is exactly what you want
-from an assertion: silence means healthy. Now break it:
+from an assertion: silence means healthy. Now simulate a failure by changing
+the expectation instead of the data:
 ```sql
-DELETE FROM products WHERE product_id = 25;
--- rerun the assertion → 1 row: "products row count is wrong: 24"
-\i 99_reset.sql
+SELECT 'products row count is wrong: ' || count(*) AS alert
+FROM   products
+HAVING count(*) <> 24;
 ```
-(The `DELETE` may fail with a foreign-key error if the product is referenced;
-product 25 was never ordered and has no reviews, which is why it's the safe one
-to pick. That itself is a preview of Day 57.)
+→ 1 row: `products row count is wrong: 25`. (On Day 60, when you can delete
+rows, you'll break the *data* instead and watch the original assertion fire.)
 
 This "return a row only on failure" shape is how scheduled data-quality checks
 are written in practice — a monitoring job runs the query and alerts if it

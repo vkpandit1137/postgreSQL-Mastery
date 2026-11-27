@@ -388,21 +388,146 @@ creates camelCase tables.
 
 ## Interview angles
 
-- **Junior** — "How do you see all the tables in a database?" → `\dt` in psql,
-  or `SELECT tablename FROM pg_tables WHERE schemaname = 'public';`
-- **Junior** — "What does `SELECT *` do and why avoid it in code?" → All
-  columns; avoid because it breaks when the schema changes, transfers data you
-  don't need, and prevents index-only scans (Day 74).
-- **Mid** — "What's the `public` schema?" → The default schema, first on the
-  default `search_path`. Since Postgres 15 it is no longer world-writable by
-  default, which was a long-standing security wart.
-- **Senior** — "How would you explore an unfamiliar 400-table production
-  database?" → `\dt+` sorted by size, `pg_stat_user_tables` for which tables
-  are actually read and written, foreign keys from `information_schema` to
-  reconstruct the ER diagram, and `pg_stat_statements` for what queries actually
-  run. Never start by reading all 400 tables.
+> 💡 **How to read this section.** Interview answers sometimes need a word you
+> haven't learned yet. Every such word below gets three things: a one-line
+> plain-English meaning, a **▶ See it now** you can run today with only the
+> tools you have, and a pointer to the day that teaches it properly. You don't
+> need to master the forward material now — you need to recognise it and know
+> where it lives.
 
----
+- **Junior** — "How do you see all the tables in a database?" → `\dt` in psql.
+  There's also a SQL way, by reading a built-in list of tables called
+  `pg_tables`, but narrowing that list to *your* tables needs `WHERE` (Day 7).
+- **Junior** — "What does `SELECT *` do and why avoid it in code?" → All
+  columns; avoid it in application code because it breaks when the schema
+  changes, transfers data you don't need, and can stop the database from
+  answering from an index alone (Day 74).
+
+- **Mid** — "What's the `public` schema?"
+
+  **The words first.** A **schema** is a folder *inside* a database that holds
+  tables. Every new database comes with one called `public`, and when you don't
+  say which folder you mean, PostgreSQL looks there. The rule for "where to
+  look" is a setting called the **`search_path`** — an ordered list of schemas
+  to search.
+
+  **▶ See it now:**
+
+  ```sql
+  \dn
+  ```
+
+  ```
+        List of schemas
+    Name  |       Owner
+  --------+-------------------
+   public | pg_database_owner
+  (1 row)
+  ```
+
+  One schema, `public`. Now ask where unqualified names are looked up:
+
+  ```sql
+  SHOW search_path;
+  ```
+
+  ```
+     search_path
+  -----------------
+   "$user", public
+  (1 row)
+  ```
+
+  Read it left to right: first a schema with the same name as your login user
+  (`"$user"` — there isn't one here, so it's skipped), then `public`. So these
+  two queries mean exactly the same thing:
+
+  ```sql
+  SELECT count(*) FROM customers;          -- 24
+  SELECT count(*) FROM public.customers;   -- 24  ← schema.table, fully spelled out
+  ```
+
+  Look back at `\dt`: its first column, `Schema`, says `public` on every row.
+  That's this.
+
+  **The answer an interviewer wants.** "`public` is the default schema that
+  every database is created with, and it's on the default `search_path`, so
+  unqualified table names resolve to it. Since PostgreSQL 15, ordinary users can
+  no longer create objects in it by default and it's owned by the database
+  owner (`pg_database_owner` — what `\dn` just showed you). Before 15, anyone
+  who could connect could create tables in `public`, which was a known security
+  weakness (CVE-2018-1058)."
+
+  **Where it's taught properly:** schemas and the `search_path` on Day 64;
+  permissions on schemas on Day 96.
+
+- **Senior** — "How would you explore an unfamiliar 400-table production
+  database?"
+
+  **The answer**, one tool at a time, each with what it is and what you can see
+  of it today:
+
+  1. **`\dt+`** — the table list *with sizes*. The biggest tables are usually
+     the most important ones.
+
+     **▶ See it now:** run `\dt+`. The new `Size` column shows every `shopdb`
+     table is tiny (8–16 kB). In production you'd look for the ones measured in
+     GB.
+
+  2. **`pg_stat_user_tables`** — a built-in view where PostgreSQL keeps running
+     counters for each of your tables: how often it was read, how many rows it
+     holds. It tells you which tables are actually *used*, not just which exist.
+
+     **▶ See it now:**
+
+     ```sql
+     SELECT relname, seq_scan, n_live_tup FROM pg_stat_user_tables;
+     ```
+
+     → 9 rows, one per table. `relname` is the table name, `seq_scan` is how many
+     times it has been read from start to finish, `n_live_tup` is roughly how
+     many rows it holds. **Your numbers will differ from anyone else's** — they
+     count *your* activity since the database was created, so every query you
+     ran today has moved them. Run it, run `SELECT * FROM orders;`, run it again,
+     and watch `orders`' `seq_scan` go up by one. Full treatment: Day 104.
+
+  3. **Foreign keys from `information_schema`** — `information_schema` is a
+     standard set of read-only views describing the database itself (it exists
+     in MySQL and SQL Server too). Its foreign-key list lets you redraw the
+     table-relationship diagram without reading any data.
+
+     **▶ See it now:**
+
+     ```sql
+     SELECT constraint_name, unique_constraint_name
+     FROM   information_schema.referential_constraints;
+     ```
+
+     → 11 rows, one per foreign key: `orders_customer_id_fkey` points at
+     `customers_pkey`, and so on. You've already seen the same facts at the
+     bottom of `\d orders` ("Foreign-key constraints"). Full treatment: Day 26.
+
+  4. **`pg_stat_statements`** — an optional add-on (an *extension*) that records
+     every query the database has run, how often, and how long it took. It tells
+     you what the application actually does.
+
+     **▶ See it now** — and break something on purpose (rule L5):
+
+     ```sql
+     SELECT * FROM pg_stat_statements;
+     ```
+
+     ```
+     ERROR:  relation "pg_stat_statements" does not exist
+     ```
+
+     It isn't installed by default. That error is itself interview knowledge: a
+     senior engineer knows it has to be enabled first. Full treatment: Day 80
+     (using it to find slow queries) and Day 103 (installing extensions).
+
+  **The one-sentence version:** "Find the big tables, find the busy tables,
+  draw the relationships from the foreign keys, and look at the real query
+  workload — never start by reading all 400 tables."
 
 ## Practice
 
@@ -471,11 +596,12 @@ creates camelCase tables.
     you rely on that?
 42. Without using `\d`, find the names of all nine tables using a `SELECT`
     against `pg_tables`. What extra rows do you get and why?
-43. Deliberately break something: `DELETE FROM reviews;` then
-    `SELECT count(*) FROM reviews;`. Then restore with `\i 99_reset.sql` and
-    verify you are back to 36. (You have not been taught `DELETE`. Run it
-    anyway — the point of this exercise is to prove to yourself that the reset
-    works, so you stop being afraid of the database.)
+43. Deliberately break something: run `\i 01_schema.sql` **on its own** (from
+    the `datasets` directory), then `SELECT count(*) FROM reviews;`. Then
+    restore with `\i 99_reset.sql` and verify you are back to 36. (Running a
+    provided script is allowed — RULES.md R4. The point of this exercise is to
+    prove to yourself that the reset works, so you stop being afraid of the
+    database.)
 
 ---
 
@@ -571,12 +697,14 @@ tables in the `pg_catalog` and `information_schema` schemas. Filtering to
 
 **43.**
 ```sql
-DELETE FROM reviews;
+\i 01_schema.sql
 SELECT count(*) FROM reviews;   -- 0
 \i 99_reset.sql
 SELECT count(*) FROM reviews;   -- 36
 ```
-That's the point of the exercise. The reset works. You cannot permanently ruin
+`01_schema.sql` drops and re-creates all nine tables — **empty**, because the
+rows live in `02_data.sql`. Every table now has 0 rows. That's the point of the
+exercise. The reset works. You cannot permanently ruin
 anything. Experiment freely from here on — the learners who poke at the database
 learn twice as fast as the learners who tiptoe around it.
 

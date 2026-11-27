@@ -235,10 +235,21 @@ effectively over. This is the single most common SQL screening question.
 ### Arithmetic
 
 ```sql
-SELECT 10 + NULL, 10 * NULL, 10 / NULL, NULL - NULL;
+SELECT 10 + NULL, 10 * NULL, 10 / NULL, NULL::integer - NULL;
 ```
 
-All `NULL`. Any arithmetic involving `NULL` is `NULL`. It makes sense: if you
+All `NULL`. Any arithmetic involving `NULL` is `NULL`.
+
+Why the `::integer` on the last one? Try it without:
+
+```
+ERROR:  operator is not unique: unknown - unknown
+HINT:  Could not choose a best candidate operator. You might need to add explicit type casts.
+```
+
+A bare `NULL` has no type, so with **two** of them PostgreSQL can't tell whether
+you meant integer subtraction, date subtraction, or any other `-`. Give one of
+them a type and it's happy. (`10 + NULL` works because `10` supplies the type.) It makes sense: if you
 don't know one of the numbers, you don't know the answer.
 
 Realistically:
@@ -456,20 +467,25 @@ normalise the application's empty strings to `NULL` on the way in.
 | 9 | `UNIQUE` column with several NULLs | Allowed. NULLs don't conflict. |
 | 10 | `NOT IN (subquery)` with a NULL in it | Returns **zero rows**. Day 37. |
 
-Trap 10 is the most dangerous construct in SQL, and you'll meet it properly on
-Day 37 once subqueries exist. A one-line preview so it's on your radar:
+Trap 10 is the most dangerous construct in SQL. You'll meet `NOT IN`
+tomorrow and its worst form on Day 37, once subqueries exist. You can already
+see *why* it breaks with today's operators. "5 is not in the list (1, 2,
+NULL)" means `5 <> 1 AND 5 <> 2 AND 5 <> NULL`:
 
 ```sql
-SELECT 1 WHERE 5 NOT IN (1, 2, NULL);
+SELECT 5 <> 1 AND 5 <> 2 AND 5 <> NULL AS not_in_list;
 ```
 
 ```
-(0 rows)
+ not_in_list
+-------------
+ ␀
+(1 row)
 ```
 
-5 is obviously not 1, 2 or NULL — and yet the result is empty. Reason:
-`5 NOT IN (1,2,NULL)` expands to `5<>1 AND 5<>2 AND 5<>NULL`, which is
-`TRUE AND TRUE AND UNKNOWN` = `UNKNOWN`. Discarded.
+`TRUE AND TRUE AND UNKNOWN` = `UNKNOWN`. Used as a filter, that row would be
+discarded — even though 5 is obviously not 1, 2 or NULL. Remember this result;
+tomorrow it will explain an empty result set.
 
 ---
 
@@ -495,6 +511,20 @@ SELECT 1 WHERE 5 NOT IN (1, 2, NULL);
   answer discusses the three meanings (unknown / not applicable / not yet),
   whether a `NOT NULL DEFAULT` removes an entire bug class, and whether a
   "not applicable" case actually indicates a missing table.
+
+
+### 📖 Terms used above that you haven't learned yet
+
+The answers above mention a few ideas from later in the program. You only
+need to *recognise* them today (RULES.md → R18): what each is, and where it
+lives. Run the **▶ See it now** commands — seeing beats reading.
+
+| Term | What it means | ▶ See it now | Taught on |
+|---|---|---|---|
+| subquery | A query written inside another query, whose result the outer query uses. | — | Day 36 |
+| `GROUP BY` | Splits rows into groups and computes an aggregate for each group. | — | Day 20 |
+| `IN` / `BETWEEN` | Shorthands for "equals one of these values" and "falls in this range". | — | Day 10 |
+| constraint | A rule the database enforces on the data, rejecting any row that breaks it (`NOT NULL`, `UNIQUE`, `CHECK`, keys). | `\d customers` — see `Check constraints:` and the `UNIQUE CONSTRAINT` on `email` under `Indexes:`. | Day 55 |
 
 ---
 
@@ -785,10 +815,11 @@ which you *can* write today. Try it.
 **56.** `SELECT (price - cost) / price FROM products WHERE product_id = 1;`
 → 0.2627…
 **57.** `SELECT count(*) FROM orders WHERE status <> 'cancelled' AND status <> 'returned';` → 55
-**58.** `SELECT pg_typeof(NULL);` → `text`. A bare `NULL` has no type, so
-PostgreSQL resolves the `unknown` literal to `text` by default. Cast it if the
-type matters: `pg_typeof(NULL::integer)` → `integer`. This occasionally causes
-surprising function-overload resolution.
+**58.** `SELECT pg_typeof(NULL);` → `unknown`. A bare `NULL` has no type yet;
+PostgreSQL labels it `unknown` and only settles on a real type when the context
+demands one (it often ends up as `text`). Cast it if the type matters:
+`pg_typeof(NULL::integer)` → `integer`. This occasionally causes surprising
+function-overload resolution.
 **59.**
 ```sql
 SELECT DISTINCT ON (category_id) category_id, product_name, price
@@ -917,11 +948,8 @@ concatenation almost works and then doesn't:
 SELECT first_name, city || '' AS attempt FROM customers;   -- still NULL
 ```
 
-The real answer is one line, and it is Day 17:
-
-```sql
-SELECT first_name, COALESCE(city, 'unknown') AS city FROM customers;
-```
+The real answer is one function call, `COALESCE`, and it is Day 17: it returns
+its first non-`NULL` argument, so "the city, or else the text 'unknown'".
 
 Spending ten minutes failing at this is the point of the exercise. `COALESCE`
 will feel obvious and necessary when you meet it, rather than being one more

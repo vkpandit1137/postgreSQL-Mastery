@@ -10,7 +10,7 @@ file. Record checkpoint scores honestly; the only person you can fool is you.
 ## Phase 1 — Foundations (Days 1–6)
 - [x] 01 Install & psql
 - [x] 02 Relational model & SELECT
-- [ ] 03 Build practice DB & SELECT FROM
+- [x] 03 Build practice DB & SELECT FROM
 - [ ] 04 Columns, aliases, expressions
 - [ ] 05 ORDER BY, LIMIT, DISTINCT
 - [ ] 06 ✅ **Checkpoint 1** — score: ____ / 60

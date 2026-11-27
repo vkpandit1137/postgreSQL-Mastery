@@ -70,10 +70,14 @@ FROM   products;
 ```
 
 ```
- n_products | total_price |     mean_price      | cheapest | dearest
-------------+-------------+---------------------+----------+---------
-         25 |     8130.38 |            325.2152 |    29.99 | 1899.00
+ n_products | total_price |      mean_price      | cheapest | dearest
+------------+-------------+----------------------+----------+---------
+         25 |     8130.38 | 325.2152000000000000 |    29.99 | 1899.00
 ```
+
+💡 That long tail of zeros is not a bug. `avg` of a `numeric` column returns
+`numeric` with extra decimal places so that no precision is lost in the
+division. For display, wrap it in `round(avg(price), 2)` (Day 14) → `325.22`.
 
 Five numbers describing 25 rows. Note there is no `product_name` column —
 there *can't* be. Which of the 25 names would it show? That question is the
@@ -121,7 +125,8 @@ Verify it:
 ```sql
 SELECT count(*)                                     AS total,        -- 24
        count(phone)                                 AS non_null,     -- 19
-       count(*) - count(phone)                      AS nulls;        --  5
+       count(*) - count(phone)                      AS nulls         --  5
+FROM   customers;
 ```
 
 And cross-check against Day 9:
@@ -328,8 +333,8 @@ There are two real answers, and you don't have either yet:
 
 - **`HAVING`** (Day 21) filters *after* aggregation — but it filters groups, not
   individual rows.
-- **A subquery** (Day 36) computes the average separately, then compares:
-  `WHERE price > (SELECT avg(price) FROM products)`.
+- **A subquery** (Day 36) computes the average in a separate, inner query and
+  hands the finished number to the outer `WHERE` to compare against.
 
 For today, just recognise the error and know that wanting it is reasonable.
 
@@ -400,7 +405,7 @@ FROM   orders;
 ```
  first_order | latest_order | days_of_history
 -------------+--------------+-----------------
- 2024-01-08  | 2025-07-07   |             545
+ 2024-01-08  | 2025-07-07   |             546
 ```
 
 That last column reuses Day 15's `date - date` → integer. Aggregates compose
@@ -566,6 +571,39 @@ surprise — `avg(rating)` on the integers 1–5 gives `4.1111…`, not `4`).
   consider `postgres_hll` for an approximate distinct count, or a pre-aggregated
   rollup table. Day 80, Day 103.
 
+
+### 🏢 Reported in real interviews
+
+- **Meta** (reported, data-analyst SQL round) — *"Compute the click-through
+  rate: clicks as a percentage of impressions, to 2 decimal places."* The
+  shape is a conditional count over a total. Recast on `shopdb` — the
+  percentage of orders that were delivered:
+  ```sql
+  SELECT round(100.0 * sum(CASE WHEN status = 'delivered' THEN 1 ELSE 0 END)
+               / count(*), 2) AS delivered_pct
+  FROM   orders;                                   -- 78.33
+  ```
+  What they're checking: `100.0` not `100` (integer division, Day 14), and
+  that you count the numerator with `sum(CASE … 1 ELSE 0)` rather than
+  `count(CASE … ELSE 0)`.
+
+
+### 📖 Terms used above that you haven't learned yet
+
+The answers above mention a few ideas from later in the program. You only
+need to *recognise* them today (RULES.md → R18): what each is, and where it
+lives. Run the **▶ See it now** commands — seeing beats reading.
+
+| Term | What it means | ▶ See it now | Taught on |
+|---|---|---|---|
+| index (B-tree) | A lookup structure — like the index at the back of a book — that lets PostgreSQL find rows without reading the whole table. B-tree is the default kind: a sorted tree of values. | `\d products` — the `Indexes:` section lists `products_pkey … btree (product_id)`, an index PostgreSQL built automatically for the primary key. | Day 74 |
+| transaction | A group of statements that succeed or fail as one unit — all of them happen, or none do. | — | Day 82 |
+| MVCC | Multi-Version Concurrency Control: PostgreSQL keeps old versions of changed rows so readers never wait for writers. | — | Day 84 |
+| subquery | A query written inside another query, whose result the outer query uses. | — | Day 36 |
+| `GROUP BY` | Splits rows into groups and computes an aggregate for each group. | — | Day 20 |
+| `HAVING` | Filters groups after `GROUP BY`, the way `WHERE` filters rows before it. | — | Day 21 |
+| trigger | Code the database runs automatically when rows are inserted, updated or deleted. | — | Day 94 |
+
 ---
 
 ## Practice
@@ -693,7 +731,7 @@ surprise — `avg(rating)` on the integers 1–5 gives `4.1111…`, not `4`).
 **1.** `SELECT count(*) FROM products;` → 25
 **2.** → 24  **3.** → 60  **4.** → 105  **5.** → 56  **6.** → 36  **7.** → 12
 **8.** `SELECT sum(price) FROM products;` → 8130.38
-**9.** `SELECT avg(price) FROM products;` → 325.2152
+**9.** `SELECT avg(price) FROM products;` → 325.2152000000000000 (use `round(…, 2)` → 325.22 for display)
 **10.** `SELECT min(price), max(price) FROM products;` → 29.99, 1899.00
 **11.** `SELECT sum(stock_quantity) FROM products;` → 1145
 **12.** `SELECT avg(stock_quantity) FROM products;` → 45.8 (1145 / 25). Note
@@ -754,8 +792,8 @@ SELECT count(*) FROM orders WHERE order_date >= DATE '2025-01-01';              
 **43.** `SELECT sum(shipping_cost) FROM orders;` → 354.36
 **44.** `SELECT round(avg(shipping_cost), 2) FROM orders;` → 5.91
 **45.** `SELECT count(DISTINCT shipping_country) FROM orders;`
-**46.** `SELECT avg(salary) FROM employees WHERE department = 'Sales';` → 61200.00
-**47.** `SELECT avg(salary) FROM employees WHERE department <> 'Sales';` → 76071.43 (run it)
+**46.** `SELECT avg(salary) FROM employees WHERE department = 'Sales';` → 61200.000000000000 (61,200.00)
+**47.** `SELECT avg(salary) FROM employees WHERE department <> 'Sales';` → 70357.142857142857 (70,357.14)
 **48.**
 ```sql
 SELECT avg(commission_pct)              AS among_earners,
@@ -764,7 +802,7 @@ FROM   employees;
 ```
 → 0.0350 and 0.014583…
 **49.** `SELECT count(*) FROM customers WHERE signup_date >= DATE '2024-01-01' AND signup_date < DATE '2025-01-01';` → 8
-**50.** `SELECT max(order_date) - min(order_date) FROM orders;` → 545
+**50.** `SELECT max(order_date) - min(order_date) FROM orders;` → 546
 **51.**
 ```sql
 SELECT avg(EXTRACT(YEAR FROM age(DATE '2025-01-01', birth_date))) FROM customers;
@@ -837,12 +875,6 @@ SELECT COALESCE(sum(price), 0)::numeric(10,2) FROM products WHERE price > 999999
 
 **69.**
 ```sql
-SELECT sum(amount) FILTER (WHERE true)                        AS ignore_this,
-       (SELECT sum(amount) FROM payments WHERE status = 'captured')
-     + (SELECT sum(amount) FROM payments WHERE status = 'chargeback') AS combined;
-```
-…except `FILTER` is Day 22 and subqueries are Day 36. With today's tools:
-```sql
 SELECT sum(CASE WHEN status = 'captured'   THEN amount END)
      + sum(CASE WHEN status = 'chargeback' THEN amount END) AS combined
 FROM   payments;
@@ -884,10 +916,10 @@ average of the rows that survive the filter, but the filter is what it is
 currently computing. The dependency is circular.
 
 The resolution (Day 36) is to compute the average in a **separate** query that
-sees all the rows:
-```sql
-SELECT count(*) FROM products WHERE price > (SELECT avg(price) FROM products);
-```
+sees all the rows, and feed the finished number into the outer `WHERE`. Until
+then, the two-step manual version works: run `SELECT avg(price) FROM products;`,
+read the number (325.22…), then run
+`SELECT count(*) FROM products WHERE price > 325.22;` — 7 products.
 
 **72.**
 ```sql

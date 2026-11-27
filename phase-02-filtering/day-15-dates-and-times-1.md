@@ -164,17 +164,30 @@ SELECT current_date,
 
 ⚠️ **Trap — `now()` is the transaction start time, not the current instant.**
 
+`pg_sleep(n)` pauses for *n* seconds. Put it between two calls in one statement:
+
 ```sql
-BEGIN;
-SELECT now();
--- wait ten seconds
-SELECT now();       -- identical
-COMMIT;
+SELECT now()             AS a,
+       clock_timestamp() AS b,
+       pg_sleep(2),
+       now()             AS c,
+       clock_timestamp() AS d;
 ```
 
-Both calls return the same value. `now()` is `STABLE`: it is fixed for the
-duration of a transaction, so that every row inserted by one statement gets a
-consistent timestamp. That is almost always what you want.
+```
+                a                 |                b                 | pg_sleep |                c                 |                d
+----------------------------------+----------------------------------+----------+----------------------------------+----------------------------------
+ 2026-09-26 18:27:04.249268+05:30 | 2026-09-26 18:27:04.249895+05:30 |          | 2026-09-26 18:27:04.249268+05:30 | 2026-09-26 18:27:06.251056+05:30
+(1 row)
+```
+
+(Your timestamps and time zone will differ.) `a` and `c` are identical even
+though two seconds passed between them; `d` is two seconds after `b`. `now()` is
+fixed at the start of the **transaction** — and every statement you type in
+`psql` is its own transaction unless you say otherwise (Day 82 shows how to
+group several statements into one). That's deliberate: every row inserted by
+one statement gets a consistent timestamp, which is almost always what you
+want.
 
 When you genuinely need the wall clock:
 
@@ -283,6 +296,10 @@ nothing.
 `EXTRACT` gives you one field as a number. `date_trunc` gives you a **date or
 timestamp** with everything below a chosen unit set to zero.
 
+The outputs in this part were produced after `SET timezone = 'UTC';` (Part 1).
+Run that first and yours will match; in another zone you'll see your own
+offset instead of `+00`.
+
 ```sql
 SELECT date_trunc('month', TIMESTAMPTZ '2024-03-15 14:37:29');
 ```
@@ -320,13 +337,15 @@ LIMIT  8;
 ```
 
 ```
- order_id | order_date |        month
-----------+------------+---------------------
-        1 | 2024-01-08 | 2024-01-01 00:00:00
-        2 | 2024-01-12 | 2024-01-01 00:00:00
-        3 | 2024-01-19 | 2024-01-01 00:00:00
-        4 | 2024-01-25 | 2024-01-01 00:00:00
-        5 | 2024-02-02 | 2024-02-01 00:00:00
+ order_id | order_date |         month
+----------+------------+------------------------
+        1 | 2024-01-08 | 2024-01-01 00:00:00+00
+        2 | 2024-01-12 | 2024-01-01 00:00:00+00
+        3 | 2024-01-19 | 2024-01-01 00:00:00+00
+        4 | 2024-01-25 | 2024-01-01 00:00:00+00
+        5 | 2024-02-02 | 2024-02-01 00:00:00+00
+ ...
+(8 rows)
 ```
 
 Every January order collapses to the same value, so they can be grouped
@@ -337,15 +356,25 @@ by `EXTRACT(MONTH ...)` and January 2024 merges with January 2025, which is
 almost never what you want — and is a reporting bug that survives testing
 because it only appears once you have two years of data.
 
-```sql
--- WRONG for multi-year data
-GROUP BY EXTRACT(MONTH FROM order_date)          -- Jan 2024 + Jan 2025 merged
+Compare the two on the same rows:
 
--- RIGHT
-GROUP BY date_trunc('month', order_date)         -- distinct months
+```sql
+SELECT order_date,
+       EXTRACT(MONTH FROM order_date)  AS month_number,
+       date_trunc('month', order_date) AS month_start
+FROM   orders
+WHERE  order_id IN (1, 53);
 ```
 
-Note `date_trunc` on a `date` returns a `timestamp`, so cast if you want a date:
+Order 1 (January 2024) and order 53 (January 2025) get the **same**
+`month_number` (1) but **different** `month_start` values. When you group by
+month on Day 20, the first would merge them and the second keeps them apart.
+
+Note `date_trunc` on a `date` does not return a `date`. Tested on PostgreSQL 16,
+it returns `timestamp with time zone` — you saw the `+05:30` (or your own zone's
+offset) on `month_start` above. The `date` is converted to a timestamp at
+midnight in your session's time zone before truncating. Cast back if you want a
+date:
 
 ```sql
 SELECT date_trunc('month', order_date)::date AS month FROM orders;
@@ -471,6 +500,44 @@ costs nothing.
   recurring appointments store a local time plus a zone name, not a UTC
   instant. Day 16.
 
+
+### 🏢 Reported in real interviews
+
+- **Amazon** (reported on StrataScratch) — *"Find all workers who joined in
+  February 2014."* The expected first answer uses `EXTRACT`; the answer that
+  impresses uses a half-open range. Recast — employees hired in April 2021:
+  ```sql
+  SELECT first_name, last_name, hire_date
+  FROM   employees
+  WHERE  EXTRACT(YEAR FROM hire_date) = 2021
+    AND  EXTRACT(MONTH FROM hire_date) = 4;          -- Grace Okafor
+
+  SELECT first_name, last_name, hire_date
+  FROM   employees
+  WHERE  hire_date >= '2021-04-01'
+    AND  hire_date <  '2021-05-01';                  -- same row
+  ```
+  Same result — so why prefer the second? Because it compares the **column
+  itself** to constants, which lets an index on `hire_date` be used; wrapping
+  the column in a function hides it from an ordinary index (Day 74 calls this
+  *sargability*). Naming that difference is a mid-level signal.
+
+
+### 📖 Terms used above that you haven't learned yet
+
+The answers above mention a few ideas from later in the program. You only
+need to *recognise* them today (RULES.md → R18): what each is, and where it
+lives. Run the **▶ See it now** commands — seeing beats reading.
+
+| Term | What it means | ▶ See it now | Taught on |
+|---|---|---|---|
+| index (B-tree) | A lookup structure — like the index at the back of a book — that lets PostgreSQL find rows without reading the whole table. B-tree is the default kind: a sorted tree of values. | `\d products` — the `Indexes:` section lists `products_pkey … btree (product_id)`, an index PostgreSQL built automatically for the primary key. | Day 74 |
+| expression index | An index on a computed value such as `lower(email)`, so queries that filter on that expression can use it. | — | Day 79 |
+| sargable | Written so an index *can* be used: the column is compared directly (`hire_date >= …`), not wrapped in a function (`EXTRACT(… FROM hire_date)`). | — | Day 74 |
+| transaction | A group of statements that succeed or fail as one unit — all of them happen, or none do. | — | Day 82 |
+| join | Combining rows from two tables that are related by a key — e.g. each order with its customer's name. | —  (Day 26 explains the keys that joins follow; you can already see them at the bottom of `\d orders`.) | Day 27 |
+| `GROUP BY` | Splits rows into groups and computes an aggregate for each group. | — | Day 20 |
+
 ---
 
 ## Practice
@@ -561,8 +628,8 @@ costs nothing.
 61. Show that `WHERE EXTRACT(YEAR FROM order_date) = 2025` and
     `WHERE order_date >= '2025-01-01' AND order_date < '2026-01-01'` return the
     same rows, then explain which you would ship and why.
-62. Demonstrate that `now()` is stable within a transaction and
-    `clock_timestamp()` is not.
+62. Demonstrate, in a single statement, that `now()` stays fixed and
+    `clock_timestamp()` does not.
 63. Explain, with a query over `orders`, why grouping by
     `EXTRACT(MONTH FROM order_date)` would be wrong for this dataset.
     (You cannot `GROUP BY` yet — show the collision using `DISTINCT`.)
@@ -705,14 +772,12 @@ default costs nothing.
 
 **62.**
 ```sql
-BEGIN;
-SELECT now() AS a, clock_timestamp() AS b;
-SELECT now() AS a, clock_timestamp() AS b;
-COMMIT;
+SELECT now() AS a, clock_timestamp() AS b, pg_sleep(1), now() AS c, clock_timestamp() AS d;
 ```
-`now()` is identical across both statements; `clock_timestamp()` differs.
-`now()` is `STABLE` — fixed at transaction start — which is what makes all rows
-written by one transaction carry a consistent timestamp.
+`a` and `c` are identical; `d` is a second after `b`. `now()` is fixed at
+transaction start — which is what makes all rows written by one transaction
+carry a consistent timestamp. (Across several statements grouped into one
+transaction, `now()` stays fixed too — Day 82.)
 
 **63.**
 ```sql
@@ -733,11 +798,14 @@ exactly why it reaches production.
 **64.**
 ```sql
 SELECT DATE '2024-03-15' AS d,
-       date_trunc('week', DATE '2024-03-15')::date           AS monday_start,
-       (date_trunc('week', DATE '2024-03-15' + 1) - 1)::date AS sunday_start;
+       date_trunc('week', DATE '2024-03-15')::date         AS monday_start,
+       date_trunc('week', DATE '2024-03-15' + 1)::date - 1 AS sunday_start;
 ```
-Shift the date forward one day, truncate to the ISO (Monday) week, then shift
-back one day. The general trick for an arbitrary week start is to add the offset
+→ `2024-03-15 | 2024-03-11 | 2024-03-10`. Shift the date forward one day,
+truncate to the ISO (Monday) week, then shift back one day. The `::date` must
+come **before** the `- 1`: `date_trunc` returns a `timestamptz`, and
+`timestamptz - 1` is an error (`operator does not exist: timestamp with time
+zone - integer`) — only `date - integer` means "days". The general trick for an arbitrary week start is to add the offset
 before truncating and subtract it after.
 
 **65.**
